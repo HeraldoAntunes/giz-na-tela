@@ -274,15 +274,28 @@ async fn instalar_versao(app: AppHandle) -> Result<(), String> {
 fn gravar_config(app: &AppHandle) {
     let estado = app.state::<Estado>();
     let c = estado.config.lock().unwrap().clone();
-    let _ = c.gravar(&estado.opcoes.dados);
+    if let Err(e) = c.gravar(&estado.opcoes.dados) {
+        anotar_linha(&estado.opcoes.dados, &format!("não gravou os ajustes ({e}); ficam no config.json.tmp para a próxima abertura"));
+    }
 }
 // responde antes de sair, para o pedido da API (ou do teste) receber a confirmação
 #[tauri::command]
 fn fim(app: AppHandle) {
     gravar_config(&app);
+    // daqui em diante nenhuma gravação começa: a periódica gravava logo antes da saída, que a cortava no meio
+    config::marcar_saida();
+    let dados = app.state::<Estado>().opcoes.dados.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
+        // uma gravação em curso termina antes da saída
+        drop(config::trava_de_gravacao());
         app.exit(0);
+        // vigia: às vezes (1 em ~40 nos testes de 10/12/2026) o programa não terminava de sair depois do X. Os
+        // ajustes já foram gravados acima; 3 s depois, com a trava livre, encerra o processo e anota
+        std::thread::sleep(Duration::from_secs(3));
+        let _livre = config::trava_de_gravacao();
+        anotar_linha(&dados, "o programa não saiu 3 s depois de fechar: o vigia encerrou o processo (os ajustes já estavam gravados)");
+        std::process::exit(0);
     });
 }
 

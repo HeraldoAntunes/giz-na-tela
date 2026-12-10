@@ -44,6 +44,11 @@ PASTAS = []
 TEMP_DA_RODADA = Path(tempfile.mkdtemp(prefix="giz-na-tela-rodada-"))
 tempfile.tempdir = str(TEMP_DA_RODADA)
 os.environ["TEMP"] = os.environ["TMP"] = str(TEMP_DA_RODADA)
+# o que um teste anterior interrompido deixou (programa de teste aberto, WebView2, pastas no Temp): o atexit não roda
+# quando o processo é morto, então a limpeza vem no começo de cada bateria, achando tudo pelo caminho
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import limpar_sobras   # noqa: E402
+limpar_sobras.limpar()
 
 
 def fechar_webview_do_perfil(perfil):
@@ -202,7 +207,9 @@ class Anotador:
             try:
                 self.cmd("programa.fechar", confirmar=True)
                 self.proc.wait(10)
-            except Exception:
+            except Exception as e:
+                # o programa tinha de sair sozinho (com o vigia, em até ~3,5 s): matar aqui pode deixar ajustes sem gravar
+                print(f"  AVISO: o programa não saiu sozinho e foi encerrado pelo teste ({e.__class__.__name__})")
                 self.proc.kill()
         time.sleep(1)
         fechar_webview_do_perfil(self.perfil)
@@ -1017,6 +1024,15 @@ def main():
             confere(r[:2] == (130, 110), f"config.json estragado: o programa usa a cópia de segurança ({r[:2]})")
         finally:
             a6.fechar()
+        # ao fechar, o programa regrava os ajustes por cima do config.json estragado (T1, 10/12/2026: quando ele não
+        # saía, o teste o matava e o arquivo estragado ficava, e a abertura seguinte quebrava ao ler)
+        try:
+            legivel = isinstance(json.loads((dados / "config.json").read_text(encoding="utf-8")), dict)
+        except ValueError:
+            legivel = False
+        confere(legivel, "ao fechar, o config.json estragado foi regravado legível")
+        if not legivel:
+            (dados / "config.json").write_text(json.dumps({"agentes": "agir"}), encoding="utf-8")   # o resto do teste segue
         # espessura com nome de propriedade herdada (__proto__) nos ajustes: não entra, nem na preferência nem nas
         # canetas prontas (GNT-X16, auditoria de 30/10/2026)
         ruim = {"ferramenta": "caneta", "cor": "#ff0000", "espessura": "__proto__"}
