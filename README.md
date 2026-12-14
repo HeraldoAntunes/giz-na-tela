@@ -56,6 +56,19 @@ programa é gratuito e não tem assinatura paga). Quem quiser conferir os arquiv
 digital" do arquivo, no `SHA256SUMS.txt`) e a assinatura gratuita do Sigstore (o `.sigstore.json`), que mostra que o
 arquivo saiu deste repositório pelo GitHub. Quem não vai conferir pode ignorar esses arquivos.
 
+### Instalar pelo winget
+
+Quem usa o winget (o gerenciador de pacotes do Windows) pode instalar e atualizar pelo Prompt de Comando ou pelo
+PowerShell:
+
+```
+winget install HeraldoAntunes.GizNaTela
+winget upgrade HeraldoAntunes.GizNaTela
+```
+
+O catálogo do winget pode demorar alguns dias para receber a versão mais nova. O instalador da tabela acima continua
+valendo do mesmo jeito.
+
 - **Grátis e livre:** licença [MIT](LICENSE). Use, copie e distribua à vontade, inclusive em escolas e redes de ensino.
 - **Sem internet, sem conta, sem anúncios:** nada sai do computador; só a procura de versão nova, quando você clica,
   consulta o GitHub.
