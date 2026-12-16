@@ -19,7 +19,7 @@ daqui e só então clique em **Mais informações → Executar assim mesmo** (o 
 
 ## O que mudou
 
-Versão de correções a partir das auditorias independentes de 15/12/2026, com a tela de abertura nova.
+Versão de correções a partir das auditorias independentes de 15 e 16/12/2026, com a tela de abertura nova.
 
 - **Tela de abertura nova:** um cartão com o nome e a versão aparece no clique e some quando a barra está pronta, sem
   tomar o foco do programa que você está usando.

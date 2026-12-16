@@ -2,9 +2,9 @@
 
 Numeração: só correções muda o terceiro número (1.0.0 → 1.0.1); recurso novo muda o segundo (1.0.x → 1.1.0).
 
-## [1.4.3] - 2026-12-15
+## [1.4.3] - 2026-12-16
 
-Correções das auditorias externas da 1.4.2 e da 1.4.3 (15/12/2026), e tela de abertura nova.
+Correções das auditorias externas da 1.4.2 e da 1.4.3 (15 e 16/12/2026), e tela de abertura nova.
 
 - **Tela de abertura nova:** no clique aparece um cartão com o nome, a versão e uma barra correndo, enquanto a barra do
   Giz na Tela se prepara (do clique até a barra levava cerca de 3 s). Ela segue o tema claro ou escuro do Windows, não
