@@ -473,8 +473,12 @@ pub fn instalar(silencio: bool) -> Result<Feito, String> {
 
 // o desinstalador não consegue apagar o próprio exe aberto: se copia para a pasta temporária e roda a cópia
 fn desinstalar_pela_copia(silencio: bool) -> i32 {
-    if !silencio && perguntar("Tirar o Giz na Tela deste computador?\n\nOs ajustes e as imagens salvas ficam guardados.",
+    if !silencio && perguntar("Tirar o Giz na Tela deste computador?\n\nAs imagens salvas ficam guardadas em Documentos.",
         0x4 | 0x20) != 6 { return 0; }   // Sim/Não, pergunta
+    // achado 13: oferecer apagar os ajustes e a senha dos agentes (as imagens nunca)
+    let apagar_ajustes = !silencio && perguntar("Apagar também os ajustes do Giz na Tela e a senha dos agentes de IA?\n\n\
+        Sim: nada do programa fica nesta conta, fora as imagens salvas.\nNão: se instalar de novo, tudo volta como estava.",
+        0x4 | 0x20 | 0x100) == 6;   // Sim/Não, pergunta, Não por padrão
     let copia = (|| -> Result<PathBuf, String> {
         let nome = format!("GizNaTela-desinstalar-{}.exe", &crate::sistema::token_novo().map_err(|e| e.to_string())?[..12]);
         let copia = std::env::temp_dir().join(nome);
@@ -484,6 +488,7 @@ fn desinstalar_pela_copia(silencio: bool) -> i32 {
     let r = copia.and_then(|c| {
         let mut args = vec!["--desinstalar-agora"];
         if silencio { args.push("/S"); }
+        if apagar_ajustes { args.push("--apagar-ajustes"); }
         std::process::Command::new(&c).args(args).spawn().map(|_| ()).map_err(|e| e.to_string())
     });
     match r {
@@ -492,7 +497,7 @@ fn desinstalar_pela_copia(silencio: bool) -> i32 {
     }
 }
 
-fn desinstalar(silencio: bool) -> Result<(), String> {
+fn desinstalar(silencio: bool, apagar_ajustes: bool) -> Result<(), String> {
     let pasta = pasta().ok_or("pasta da conta (LOCALAPPDATA) não encontrada")?;
     fechar_pedindo(Some(&pasta), silencio, Duration::from_secs(if silencio { 120 } else { 8 }))?;
     // o exe que pediu a desinstalação fecha logo depois de abrir esta cópia: tenta por até 10 s
@@ -511,6 +516,14 @@ fn desinstalar(silencio: bool) -> Result<(), String> {
     }
     let r = unsafe { RegDeleteTreeW(HKCU, largo(CHAVE).as_ptr()) };
     if r != 0 && r != 2 { return Err(format!("o Windows não apagou a chave de desinstalação (código {r})")); }
+    if apagar_ajustes {
+        // a pasta de dados da cópia instalada (%APPDATA%\Giz na Tela): ajustes, senha dos agentes, log e perfil do
+        // WebView2; as imagens ficam em Documentos e não são tocadas
+        let dados = crate::config::pasta_de_dados_padrao();
+        if dados.file_name().is_some_and(|n| n == "Giz na Tela") && dados.exists() {
+            std::fs::remove_dir_all(&dados).map_err(|e| format!("não consegui apagar os ajustes ({e})"))?;
+        }
+    }
     Ok(())
 }
 
@@ -523,7 +536,7 @@ pub fn pedido() -> Option<i32> {
         return Some(desinstalar_pela_copia(silencio));
     }
     if tem("--desinstalar-agora") {
-        return Some(match desinstalar(silencio) {
+        return Some(match desinstalar(silencio, tem("--apagar-ajustes")) {
             Ok(()) => { if !silencio { perguntar("O Giz na Tela foi tirado deste computador.", 0x40); } 0 }
             Err(e) => { if !silencio { crate::sistema::avisar_erro(&format!("Não consegui desinstalar: {e}")); } 1 }
         });

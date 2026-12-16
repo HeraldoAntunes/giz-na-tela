@@ -38,8 +38,10 @@ print(f"  {'ok  ' if not any('README:' in f for f in falhas) else 'FALHA'} READM
 # créditos de ideias ficam neutros: nenhum nome de outro anotador nos arquivos públicos (código, páginas, README)
 # (cifrados em rot13 para que nem este teste leve os nomes à cópia pública)
 PROIBIDOS = re.compile(codecs.decode(r"cbvagbsvk|tvax|ccvax|rcvp ?cra|mbbzvg", "rot13"), re.I)
-publicos = [p for pat in ("src/*.rs", "fuzz/fuzz_targets/*.rs", "web/*", "README.md", "CHANGELOG.md", "installer/*", "tests/*.py", "scripts/*")
-            for p in RAIZ.glob(pat) if p.is_file() and p.suffix in (".rs", ".html", ".js", ".md", ".iss", ".txt", ".py", ".ps1")]
+# scripts/**: também as subpastas (scripts/fotos), achado 17 da auditoria da 1.4.2
+publicos = [p for pat in ("src/*.rs", "fuzz/fuzz_targets/*.rs", "web/*", "README.md", "CHANGELOG.md", "installer/*", "tests/*.py",
+                          "tests/*.mjs", "tests/*.ps1", "scripts/**/*")
+            for p in RAIZ.glob(pat) if p.is_file() and p.suffix in (".rs", ".html", ".js", ".mjs", ".md", ".iss", ".txt", ".py", ".ps1")]
 for p in publicos:
     achado = PROIBIDOS.search(p.read_text(encoding="utf-8-sig", errors="replace"))
     if achado:
@@ -49,7 +51,7 @@ print(f"  {'ok  ' if not any('nome de outro' in f for f in falhas) else 'FALHA'}
 
 # cabeçalho de uma linha com a licença em todo arquivo próprio
 for p in publicos:
-    if p.suffix in (".rs", ".html", ".js", ".py", ".iss", ".ps1"):
+    if p.suffix in (".rs", ".html", ".js", ".mjs", ".py", ".iss", ".ps1"):
         topo = p.read_text(encoding="utf-8-sig").splitlines()[:2]
         if not any("Giz na Tela" in t and "MIT" in t for t in topo):
             falhas.append(f"sem cabeçalho de licença: {p.relative_to(RAIZ)}")
@@ -61,6 +63,24 @@ for p in (RAIZ / "web").glob("*.html"):
         if re.search(r"<[a-z][^>]*\sstyle=\"", linha):
             falhas.append(f"style=\"\" no HTML (a CSP bloqueia): {p.name}:{n}")
 print(f"  {'ok  ' if not any('style=' in f for f in falhas) else 'FALHA'} nenhum style=\"\" nas páginas (a CSP bloquearia)")
+
+# R5-05 da 5ª auditoria: o manifesto (RT_MANIFEST) e o VERSIONINFO (RT_VERSION) lidos da tabela de recursos do exe,
+# não trechos de texto no arquivo (tests/recursos_exe.py). O build confere também o exe de dentro de cada zip
+sys.path.insert(0, str(RAIZ / "tests"))
+import recursos_exe  # noqa: E402
+
+if any(not c for c in recursos_exe.controles()):
+    falhas.append("um controle de texto (sem recursos do Windows) passou por exe")
+print(f"  {'ok  ' if all(recursos_exe.controles()) else 'FALHA'} controles de texto sem recursos do Windows são recusados")
+exe = RAIZ / "target" / "release" / "GizNaTela.exe"
+if exe.exists():
+    f = recursos_exe.conferir(exe.read_bytes(), next(iter(v.values())))
+    falhas += [f"exe: {x}" for x in f]
+    print(f"  {'ok  ' if not f else 'FALHA'} manifesto (escala por tela, controles 6, asInvoker, Windows 10/11, só ASCII) e "
+          "VERSIONINFO lidos dos recursos do exe")
+else:
+    print("  AVISO: target/release/GizNaTela.exe não existe: manifesto e VERSIONINFO NÃO conferidos aqui "
+          "(o build confere o exe de cada zip)")
 
 for f in falhas:
     print("  FALHA:", f)

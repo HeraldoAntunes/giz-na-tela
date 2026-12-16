@@ -4,6 +4,7 @@
 // tela, arquivos, o envio ao Giz Livre, a API local e o MCP (GizNaTela.exe --mcp).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod abertura;
 #[cfg(feature = "api")]
 mod api;
 mod atualizacao;
@@ -47,7 +48,7 @@ const PONTE: &str = r#"
 const inv = (c, a) => window.__TAURI__.core.invoke(c, a);
 window.ponte = {
   camada: (nome, valor) => inv('camada', { nome, valor: valor ?? null }),
-  fixar: sim => inv('fixar', { sim: !!sim }),
+  fixar: (sim, pedido) => inv('fixar', { sim: !!sim, pedido: pedido ?? null }),
   recolher: sim => inv('recolher', { sim: !!sim }),
   salvar: giz => inv('salvar', { giz: !!giz }),
   capturar: largura => inv('capturar', { largura }),
@@ -59,11 +60,14 @@ window.ponte = {
   info: () => inv('info'),
   agentes: nivel => inv('agentes', { nivel }),
   canetaVista: () => inv('caneta_vista'),
+  aberturaPronta: () => inv('abertura_pronta'),
+  atalhoVale: pedido => inv('atalho_vale', { pedido }),
+  guardarCopia: sim => inv('guardar_copia', { sim }),
   dicaInk: () => inv('dica_ink_mostrada'),
   preferencias: p => inv('preferencias', { p }),
   escolherCor: atual => inv('escolher_cor', { atual }),
   procurarVersao: () => inv('procurar_versao'),
-  instalarVersao: () => inv('instalar_versao'),
+  instalarVersao: versao => inv('instalar_versao', { versao }),
   comandoNaBarra: (nome, args) => inv('comando_na_barra', { nome, args: args ?? {} }),
   copiar: () => inv('copiar'),
   telas: () => inv('telas'),
@@ -104,8 +108,8 @@ fn responder(estado: State<Estado>, id: u64, r: Value) {
 }
 
 // a barra só pode pedir à camada as funções desta lista; o valor vai serializado em JSON, nunca colado como código
-const DA_CAMADA: [&str; 23] = ["estado", "seta", "cota", "escala", "mover", "cor", "ferramenta", "espessura", "desfazer", "refazer", "limpar", "quadro", "some",
-    "someTempo", "preencher", "congelar", "ampliar", "aviso", "adicionar", "escrevendo", "tela", "botao", "selecao"];
+const DA_CAMADA: [&str; 25] = ["estado", "seta", "cota", "escala", "mover", "cor", "ferramenta", "espessura", "desfazer", "refazer", "limpar", "quadro", "some",
+    "someTempo", "preencher", "congelar", "ampliar", "aviso", "adicionar", "escrevendo", "tela", "botao", "selecao", "marcarEnvio", "limparEnviados"];
 #[tauri::command]
 async fn camada(app: AppHandle, nome: String, valor: Value) -> Result<Value, String> {
     if !DA_CAMADA.contains(&nome.as_str()) {
@@ -128,14 +132,79 @@ fn tecla(app: AppHandle, k: String) {
 
 // Mouse livre: o clique e a caneta passam para os programas de baixo; a tinta continua na tela
 #[tauri::command]
-fn fixar(app: AppHandle, sim: bool) -> bool {
-    if let Some(w) = app.get_webview_window("camada") {
-        let _ = w.set_ignore_cursor_events(sim);
-        let _ = w.eval(&format!("camada.escrevendo({})", !sim));
-        // o teclado vai junto com o clique: sem isso o Espaço (pausar o vídeo) ficava na barra do Giz
-        if sim { if let Ok(h) = w.hwnd() { sistema::soltar_teclado(h.0 as isize); } }
+// pedido: o número do Ctrl+Alt+F que levou a esta troca (R3-02); a troca vale só se o programa ainda não o socorreu,
+// e o pedido só conta como atendido depois de o Windows aceitar a mudança. Devolve o modo de agora.
+fn fixar(app: AppHandle, sim: bool, pedido: Option<u64>) -> Option<bool> {
+    resposta_do_fixar(sim, pedido, || soltar_mouse(&app, sim))
+}
+// R5-02 da 5ª auditoria: o modo de agora, ou None quando o pedido venceu (o programa já socorreu esse Ctrl+Alt+F)
+fn resposta_do_fixar(sim: bool, pedido: Option<u64>, mudar: impl FnOnce() -> bool) -> Option<bool> {
+    if let Some(p) = pedido {
+        // vencido: o programa já socorreu esse pedido (com sucesso ou não) e a barra já recebeu o resultado do socorro
+        if !atalho_pedido_vale(p) { return None; }
     }
-    sim
+    let ok = mudar();
+    if ok { if let Some(p) = pedido { atalho_atendido(p); } }
+    Some(if ok { sim } else { !sim })
+}
+fn soltar_mouse(app: &AppHandle, sim: bool) -> bool {
+    let Some(w) = app.get_webview_window("camada") else { return false };
+    if w.set_ignore_cursor_events(sim).is_err() { return false; }
+    let _ = w.eval(&format!("camada.escrevendo({})", !sim));
+    // o teclado vai junto com o clique: sem isso o Espaço (pausar o vídeo) ficava na barra do Giz
+    if sim { if let Ok(h) = w.hwnd() { sistema::soltar_teclado(h.0 as isize); } }
+    true
+}
+
+// achado 03 da auditoria da 1.4.2: o Ctrl+Alt+F passa pela barra; se ela não responder em 1,5 s (travada), o próprio
+// programa solta o mouse e o teclado, para o professor nunca ficar preso atrás da tinta
+// R2-03 da 2ª auditoria: cada Ctrl+Alt+F tem número; a barra pergunta (atalho_vale) antes de agir. O que o programa
+// já socorreu não vale mais quando a barra voltar a andar, para a tecla atrasada não prender o mouse de novo
+static ATALHO_PEDIDO: AtomicU64 = AtomicU64::new(0);
+static ATALHO_ATENDIDO: AtomicU64 = AtomicU64::new(0);
+static ATALHO_SOCORRIDO: AtomicU64 = AtomicU64::new(0);
+static ATALHO_OCUPADO: AtomicBool = AtomicBool::new(false);
+const ATALHO_PRAZO: Duration = Duration::from_millis(1500);
+fn atalho_sem_resposta(pedido: u64) -> bool { ATALHO_ATENDIDO.load(Ordering::SeqCst) < pedido }
+// vale se o programa ainda não o socorreu; atendido só quando o modo mudou de fato (as pontas rodam na thread principal)
+fn atalho_pedido_vale(pedido: u64) -> bool { pedido > ATALHO_SOCORRIDO.load(Ordering::SeqCst) }
+fn atalho_atendido(pedido: u64) { ATALHO_ATENDIDO.fetch_max(pedido, Ordering::SeqCst); }
+#[tauri::command]
+fn atalho_vale(pedido: u64) -> bool { atalho_pedido_vale(pedido) }
+// o socorro de um Ctrl+Alt+F que a barra não atendeu a tempo: a tecla atrasada deixa de valer (ela voltaria a alternar
+// o modo), e o pedido só conta como atendido se o Windows aceitou soltar o mouse. Devolve None se a barra já atendeu,
+// e senão se soltou (R4-02 da 4ª auditoria)
+fn socorrer_atalho(pedido: u64, soltar: impl FnOnce() -> bool) -> Option<bool> {
+    if !atalho_sem_resposta(pedido) { return None; }
+    ATALHO_SOCORRIDO.fetch_max(pedido, Ordering::SeqCst);
+    let soltou = soltar();
+    if soltou { atalho_atendido(pedido); }
+    Some(soltou)
+}
+// a barra pintou: a tela de abertura pode sumir
+#[tauri::command]
+fn abertura_pronta() { abertura::barra_pronta(); }
+#[cfg_attr(not(feature = "atalho-global"), allow(dead_code))]
+fn atalho_mouse_livre(app: &AppHandle) {
+    let pedido = ATALHO_PEDIDO.fetch_add(1, Ordering::SeqCst) + 1;
+    js(app, "barra", &format!("atalhoF({pedido})"));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(ATALHO_PRAZO);
+        if !atalho_sem_resposta(pedido) { return; }
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(soltou) = socorrer_atalho(pedido, || soltar_mouse(&a, true)) else { return };
+            // R4-02 da 4ª auditoria: "Mouse livre" só quando o Windows aceitou a troca; se não, a barra avisa e continua
+            // mostrando o modo de verdade, e o próximo Ctrl+Alt+F tenta de novo
+            js(&a, "barra", if soltou { "socorroMouseLivre()" } else { "socorroFalhou()" });
+            anotar_linha(&a.state::<Estado>().opcoes.dados, if soltou {
+                "a barra não respondeu ao Ctrl+Alt+F em 1,5 s: o programa soltou o mouse e o teclado sozinho"
+            } else {
+                "a barra não respondeu ao Ctrl+Alt+F em 1,5 s e o Windows recusou soltar o mouse: a camada continua escrevendo"
+            });
+        });
+    });
 }
 
 // recolher: a barra encolhe para o botão do giz, presa à direita de onde estava; abrir faz o caminho de volta
@@ -221,7 +290,8 @@ fn descrever_telas(app: &AppHandle) -> Value {
     let atual = tela_atual(app, &lista);
     json!({ "atual": atual, "telas": lista.iter().enumerate().map(|(i, m)| json!({ "numero": i + 1,
         "nome": m.name().cloned().unwrap_or_else(|| format!("tela {}", i + 1)), "largura": m.size().width,
-        "altura": m.size().height, "principal": i == 0 })).collect::<Vec<_>>() })
+        "altura": m.size().height, "x": m.position().x, "y": m.position().y, "escala": m.scale_factor(),
+        "principal": i == 0 })).collect::<Vec<_>>() })
 }
 #[tauri::command]
 fn telas(app: AppHandle) -> Value { descrever_telas(&app) }
@@ -267,24 +337,37 @@ async fn procurar_versao() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(atualizacao::procurar).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn instalar_versao(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || atualizacao::instalar(&app)).await.map_err(|e| e.to_string())?
+async fn instalar_versao(app: AppHandle, versao: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || atualizacao::instalar(&app, &versao)).await.map_err(|e| e.to_string())?
 }
 
-fn gravar_config(app: &AppHandle) {
+// R4-06 da 4ª auditoria: gravação que falhou tenta de novo sozinha (a periódica, de 1 em 1 s), sem o professor precisar
+// tocar em nada; o janelas.log recebe só a primeira falha de cada série e a volta ao normal
+static FALHANDO: AtomicBool = AtomicBool::new(false);
+fn gravar_config(app: &AppHandle) -> bool {
     let estado = app.state::<Estado>();
-    let c = estado.config.lock().unwrap().clone();
-    if let Err(e) = c.gravar(&estado.opcoes.dados) {
-        anotar_linha(&estado.opcoes.dados, &format!("não gravou os ajustes ({e}); ficam no config.json.tmp para a próxima abertura"));
+    // R5-01: a cópia dos ajustes é tirada na vez de gravar (uma gravação antiga não desfaz uma escolha mais nova)
+    if let Err(e) = config::gravar_atual(&estado.config, &estado.opcoes.dados) {
+        if !FALHANDO.swap(true, Ordering::SeqCst) {
+            anotar_linha(&estado.opcoes.dados, &format!("não gravou os ajustes ({e}); o programa tenta de novo a cada segundo"));
+        }
+        estado.config_mudou.store(true, Ordering::Relaxed);
+        return false;
     }
+    if !config::saindo() && FALHANDO.swap(false, Ordering::SeqCst) {
+        anotar_linha(&estado.opcoes.dados, "os ajustes foram gravados na nova tentativa");
+    }
+    true
 }
 // responde antes de sair, para o pedido da API (ou do teste) receber a confirmação
 #[tauri::command]
 fn fim(app: AppHandle) {
-    gravar_config(&app);
-    // daqui em diante nenhuma gravação começa: a periódica gravava logo antes da saída, que a cortava no meio
-    config::marcar_saida();
+    // grava e fecha a porta com a mesma vez de gravar (R6-01): uma escolha aceita antes vai nesta gravação; uma que
+    // chegar depois é recusada com aviso. Daqui em diante nenhuma gravação começa (a periódica era cortada no meio)
     let dados = app.state::<Estado>().opcoes.dados.clone();
+    if let Err(e) = config::gravar_e_sair(&app.state::<Estado>().config, &dados) {
+        anotar_linha(&dados, &format!("não gravou os ajustes ao sair ({e}); ficam no config.json.tmp para a próxima abertura"));
+    }
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
         // uma gravação em curso termina antes da saída
@@ -325,7 +408,7 @@ fn info(app: AppHandle) -> Value {
     let estado = app.state::<Estado>();
     let cfg = estado.config.lock().unwrap().clone();
     json!({ "versao": VERSAO, "agentes": cfg.agentes, "porta": *estado.porta_api.lock().unwrap(),
-            "preferencias": cfg.preferencias,
+            "preferencias": cfg.preferencias, "guardar_copia": cfg.guardar_copia,
             "dados": estado.opcoes.dados.display().to_string(),
             "capturas": captura::pasta_capturas(&app).map(|p| p.display().to_string()).unwrap_or_default(),
             "exe": std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
@@ -339,13 +422,16 @@ fn agentes(app: AppHandle, nivel: String) -> Result<Value, String> {
         return Err("nível inválido".into());
     }
     let estado = app.state::<Estado>();
-    estado.config.lock().unwrap().agentes = nivel.clone();
+    // R6-01: a mudança e a gravação vão juntas; durante a saída a escolha é recusada, não "gravada" sem chegar ao disco
+    let gravou = escolha_gravada(&app, config::mudar_e_gravar(&estado.config, &estado.opcoes.dados, |c| c.agentes = nivel.clone()))?;
     // nova época: os pedidos dos agentes que ainda não foram feitos (na API ou na fila da barra) são cancelados
     let epoca = estado.epoca_agentes.fetch_add(1, Ordering::SeqCst) + 1;
-    js(&app, "barra", &format!("agentesMudaram({epoca})"));
-    gravar_config(&app);
+    js(&app, "barra", &format!("agentesMudaram({epoca}, {})", json!(nivel)));
     preparar_token(&estado, &nivel).map_err(|e| e.to_string())?;
-    Ok(info(app.clone()))
+    // R2-01: a ajuda avisa quando a escolha vale agora mas não foi gravada
+    let mut v = info(app.clone());
+    v["gravou"] = json!(gravou);
+    Ok(v)
 }
 fn preparar_token(estado: &Estado, nivel: &str) -> std::io::Result<()> {
     let pasta = estado.opcoes.dados.join("agente");
@@ -366,6 +452,29 @@ fn preparar_token(estado: &Estado, nivel: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+// ajuda: guardar ou não a cópia das capturas mandadas ao Giz Livre (achado 04 da auditoria da 1.4.2)
+#[tauri::command]
+fn guardar_copia(app: AppHandle, sim: bool) -> Result<Value, String> {
+    let estado = app.state::<Estado>();
+    let gravou = escolha_gravada(&app, config::mudar_e_gravar(&estado.config, &estado.opcoes.dados, |c| c.guardar_copia = sim))?;
+    let mut v = info(app.clone());
+    v["gravou"] = json!(gravou);
+    Ok(v)
+}
+// R6-01: aceita e gravada (true), aceita sem gravar (false: a periódica e a saída tentam de novo) ou recusada (Err)
+const TARDE: &str = "o Giz na Tela está fechando: a escolha não foi aceita e nada mudou. Faça de novo depois de reabrir";
+fn escolha_gravada(app: &AppHandle, m: config::Mudanca) -> Result<bool, String> {
+    let dados = &app.state::<Estado>().opcoes.dados;
+    match m {
+        config::Mudanca::Gravada => Ok(true),
+        config::Mudanca::NaoGravou(e) => {
+            anotar_linha(dados, &format!("não gravou a escolha ({e}); o programa tenta de novo a cada segundo e ao sair"));
+            app.state::<Estado>().config_mudou.store(true, Ordering::Relaxed);
+            Ok(false)
+        }
+        config::Mudanca::Tarde => { anotar_linha(dados, "uma escolha chegou durante a saída e foi recusada"); Err(TARDE.into()) }
+    }
+}
 #[tauri::command]
 fn caneta_vista(app: AppHandle) {
     let estado = app.state::<Estado>();
@@ -405,7 +514,8 @@ fn iniciar_js(app: &AppHandle) -> String {
     let estado = app.state::<Estado>();
     let cfg = estado.config.lock().unwrap().clone();
     // a dica do Windows Ink aparece no máximo 3 vezes e nunca depois que uma caneta de verdade chegou
-    let config = json!({ "versao": VERSAO, "recolhida": cfg.recolhida, "caneta_vista": cfg.caneta_vista,
+    let config = json!({ "versao": VERSAO, "recolhida": cfg.recolhida, "caneta_vista": cfg.caneta_vista, "agentes": cfg.agentes,
+                         "atalho_ocupado": ATALHO_OCUPADO.load(Ordering::SeqCst),
                          "dica_ink": !cfg.caneta_vista && cfg.dicas_ink < 3, "preferencias": cfg.preferencias });
     format!("window.CONFIG = {config};{PONTE}")
 }
@@ -509,7 +619,7 @@ fn main() {
         return;
     }
     if std::env::args().any(|a| a == "--baixar-versao") {
-        match atualizacao::baixar_e_conferir(|_, _| {}) {
+        match atualizacao::baixar_e_conferir(None, |_, _| {}) {
             Ok((v, arq)) => {
                 // só confere: a pasta do download sai do Temp em seguida (nada é instalado)
                 let apagou = arq.parent().is_some_and(|p| std::fs::remove_dir_all(p).is_ok());
@@ -539,26 +649,34 @@ fn main() {
         sistema::avisar_sem_webview2();
         return;
     }
+    // tela de abertura (padrão de 15/12/2026): nasce aqui, antes do WebView2, numa thread própria; não aparece nos
+    // testes automáticos nem no MCP (instalar, desinstalar, procurar versão e a segunda cópia já saíram acima)
+    if !abertura::sem_tela(&std::env::args().collect::<Vec<_>>()) {
+        abertura::mostrar(None);
+    }
     // o WebView2 que sobrou de uma queda segura o perfil e faria a janela falhar (já com a trava de instância única)
     sistema::fechar_webview2_orfao(&opcoes.dados);
     #[cfg(feature = "esquecer-perfil")]
     sistema::esquecer_perfil_do_webview2();
-    let config = Config::ler(&opcoes.dados);
+    let mut config = Config::ler(&opcoes.dados);
+    // R4-01: a abertura desligou os agentes por um .tmp ilegível; e a restrição que não chegou ao principal regrava
+    if let Some(m) = config.ao_abrir.take() { anotar_linha(&opcoes.dados, &m); }
+    let regravar = std::mem::take(&mut config.regravar);
     let estado = Estado { config: Mutex::new(config), token: Mutex::new(None), porta_api: Mutex::new(0),
-        recolhida: Mutex::new(false), config_mudou: AtomicBool::new(false), pendentes: Mutex::new(HashMap::new()),
+        recolhida: Mutex::new(false), config_mudou: AtomicBool::new(regravar), pendentes: Mutex::new(HashMap::new()),
         proximo: AtomicU64::new(1), epoca_agentes: AtomicU64::new(0), opcoes };
     let nivel = estado.config.lock().unwrap().agentes.clone();
     let _ = preparar_token(&estado, &nivel);
     let resultado = tauri::Builder::default()
         .manage(estado)
         .invoke_handler(tauri::generate_handler![responder, camada, estado_camada, tecla, fixar, recolher, congelar,
-            salvar, capturar, fim, ajuda, info, agentes, caneta_vista, dica_ink_mostrada, preferencias, escolher_cor,
+            salvar, capturar, fim, ajuda, info, agentes, guardar_copia, atalho_vale, abertura_pronta, caneta_vista, dica_ink_mostrada, preferencias, escolher_cor,
             comando_na_barra, copiar, telas, mudar_tela, procurar_versao, instalar_versao]);
     // Ctrl+Alt+F liga e desliga o Mouse livre de qualquer programa (com ele ligado o teclado não chega aqui)
     #[cfg(feature = "atalho-global")]
     let resultado = resultado.plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _atalho, ev| {
         if ev.state() == ShortcutState::Pressed {
-            js(app, "barra", "tecla('f')");
+            atalho_mouse_livre(app);
         }
     }).build());
     let resultado = resultado
@@ -566,7 +684,7 @@ fn main() {
         .on_window_event(|w, ev| {
             if let (WindowEvent::CloseRequested { api, .. }, "camada" | "barra") = (ev, w.label()) {
                 api.prevent_close();
-                js(w.app_handle(), "barra", "executar('programa.fechar', {}, 'botao').catch(e => aviso(e.message))");
+                js(w.app_handle(), "barra", "fecharPelaJanela()");
                 return;
             }
             if let (WindowEvent::Moved(p), "barra") = (ev, w.label()) {
@@ -579,7 +697,11 @@ fn main() {
         })
         .setup(|app| {
             #[cfg(feature = "atalho-global")]
-            let _ = app.global_shortcut().register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyF));
+            if let Err(e) = app.global_shortcut().register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyF)) {
+                ATALHO_OCUPADO.store(true, Ordering::SeqCst);
+                // outro programa já usa o Ctrl+Alt+F: fica anotado (o botão da barra continua valendo)
+                anotar_linha(&app.state::<Estado>().opcoes.dados, &format!("não consegui registrar o Ctrl+Alt+F: {e}"));
+            }
             let h = app.handle().clone();
             let tela = app.primary_monitor()?.ok_or("sem monitor")?;
             let escala = tela.scale_factor();
@@ -606,6 +728,7 @@ fn main() {
                         falhas.push(e);
                         anotar_janelas(&app.state::<Estado>().opcoes.dados, &falhas);
                         if falhas.len() >= 3 {
+                            abertura::esconder();
                             if std::env::var_os("GIZ_TESTE_FALHAR_JANELA").is_none() {
                                 sistema::avisar_erro("O Giz na Tela não conseguiu abrir a janela dele agora.\n\n\
                                     Espere alguns segundos e abra o Giz na Tela de novo. Se continuar, feche os outros \
@@ -617,6 +740,7 @@ fn main() {
                     }
                 }
             };
+            abertura::janelas_prontas();
             // abre na tela da última vez, se ela ainda estiver ligada (o projetor pode ter sido desligado)
             let lembrada = app.state::<Estado>().config.lock().unwrap().tela.clone();
             if let Some(m) = telas_em_ordem(&h).into_iter().skip(1).find(|m| lembrada.is_some() && m.name() == lembrada.as_ref()) {
@@ -667,6 +791,73 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::SEM_REDE;
+
+    // achado 03: o Ctrl+Alt+F conta como atendido só quando a barra chega ao fixar; um pedido antigo atendido não cobre
+    // um novo
+    // os testes do atalho mexem nos mesmos contadores: um de cada vez
+    static ATALHO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    // R4-02 da 4ª auditoria: o socorro em que o Windows recusa soltar o mouse não pode dar "Mouse livre" nem o pedido
+    // por atendido; a tecla atrasada continua sem valer, e o próximo Ctrl+Alt+F vale
+    #[test]
+    fn socorro_recusado_nao_anuncia_mouse_livre() {
+        use super::{atalho_sem_resposta, socorrer_atalho, ATALHO_PEDIDO};
+        use std::sync::atomic::Ordering;
+        let _vez = ATALHO.lock().unwrap_or_else(|e| e.into_inner());
+        let p1 = ATALHO_PEDIDO.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut tentou = 0;
+        assert_eq!(socorrer_atalho(p1, || { tentou += 1; false }), Some(false), "recusado: o socorro diz que não soltou");
+        assert_eq!(tentou, 1);
+        assert!(atalho_sem_resposta(p1), "recusado: o pedido não conta como atendido");
+        assert!(!super::atalho_pedido_vale(p1), "a tecla atrasada não volta a alternar o modo");
+        let p2 = ATALHO_PEDIDO.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(super::atalho_pedido_vale(p2), "o próximo Ctrl+Alt+F tenta de novo");
+        assert_eq!(socorrer_atalho(p2, || true), Some(true), "aceito: Mouse livre");
+        assert!(!atalho_sem_resposta(p2), "aceito: atendido");
+        // a barra respondeu a tempo: o socorro não faz nada
+        let p3 = ATALHO_PEDIDO.fetch_add(1, Ordering::SeqCst) + 1;
+        super::atalho_atendido(p3);
+        assert_eq!(socorrer_atalho(p3, || panic!("não devia tentar")), None);
+    }
+
+    // R5-02 da 5ª auditoria: o fixar desse mesmo pedido chega depois de um socorro que falhou. Não pode devolver
+    // "Mouse livre" (a camada continua escrevendo), nem mexer na janela: a resposta é "vencido", e a barra a ignora
+    #[test]
+    fn fixar_atrasado_depois_do_socorro_recusado() {
+        use super::{resposta_do_fixar, socorrer_atalho, ATALHO_PEDIDO};
+        use std::sync::atomic::Ordering;
+        let _vez = ATALHO.lock().unwrap_or_else(|e| e.into_inner());
+        let p = ATALHO_PEDIDO.fetch_add(1, Ordering::SeqCst) + 1;
+        assert_eq!(socorrer_atalho(p, || false), Some(false), "o socorro falhou");
+        assert_eq!(resposta_do_fixar(true, Some(p), || panic!("não deve mexer na janela")), None,
+            "pedido vencido: a resposta não diz Mouse livre");
+        // o botão (sem pedido) e um Ctrl+Alt+F novo continuam valendo
+        assert_eq!(resposta_do_fixar(true, None, || true), Some(true));
+        let p2 = ATALHO_PEDIDO.fetch_add(1, Ordering::SeqCst) + 1;
+        assert_eq!(resposta_do_fixar(true, Some(p2), || false), Some(false), "recusado: continua Escrevendo");
+        assert_eq!(resposta_do_fixar(true, Some(p2), || true), Some(true));
+    }
+
+    #[test]
+    fn atalho_sem_resposta_da_barra() {
+        use super::{atalho_sem_resposta, ATALHO_PEDIDO};
+        let _vez = ATALHO.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::Ordering;
+        let p1 = ATALHO_PEDIDO.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(atalho_sem_resposta(p1), "a barra ainda não respondeu");
+        // R3-02: só perguntar se vale não dá o pedido por atendido; só a troca de modo feita
+        assert!(super::atalho_pedido_vale(p1));
+        assert!(atalho_sem_resposta(p1), "a barra perguntou, mas o modo não mudou: o socorro continua armado");
+        super::atalho_atendido(p1);   // o que o fixar faz depois de o Windows aceitar a troca
+        assert!(!atalho_sem_resposta(p1), "trocou o modo: atendido");
+        let p2 = ATALHO_PEDIDO.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(atalho_sem_resposta(p2), "o pedido novo ainda espera");
+        // R2-03: a barra travou e o programa socorreu o p2; quando ela volta, o p2 atrasado não vale
+        super::ATALHO_SOCORRIDO.fetch_max(p2, Ordering::SeqCst);
+        assert!(!super::atalho_pedido_vale(p2), "pedido já socorrido não volta a alternar o modo");
+        let p3 = ATALHO_PEDIDO.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(super::atalho_pedido_vale(p3), "um Ctrl+Alt+F novo, depois, vale");
+    }
 
     // toda função da camada que a barra pede tem de estar na lista do host (na 1.4.2-rc.1 o someTempo ficou de fora e
     // o tempo da tinta que some dava "a camada não tem someTempo"; só o teste com janela pegou)

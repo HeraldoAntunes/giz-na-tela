@@ -41,5 +41,8 @@ jobs:
           $env:RUSTFLAGS = '-D warnings'
           cargo build --release --locked
 
+      - name: Testes do Rust
+        run: cargo test --locked
+
       - name: Teste de ponta a ponta (cada comando pela API, segurança, níveis e MCP)
         run: python tests/testar_comandos.py

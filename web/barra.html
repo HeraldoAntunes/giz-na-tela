@@ -28,11 +28,12 @@
   .bt.fixar { width: 98px; height: 36px; grid-template-columns: 18px auto; gap: 5px; justify-content: center;
               background: var(--realce-fundo); color: var(--realce); box-shadow: inset 0 0 0 2px var(--realce); }
   .bt.fixar span { font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .bt.fixar:not(.ligado) span { color: #1a62c4; }   /* contraste 5,1:1 sobre o fundo azul claro (achado 14) */
   .bt.fixar.ligado { background: var(--fixar); color: #3d2c00; box-shadow: none; }
   .bt.fixar .ic-mouse, .bt.fixar.ligado .ic-caneta { display: none; }
   .bt.fixar.ligado .ic-mouse { display: block; }
   .alca { position: relative; }
-  .recolher { position: absolute; right: 8px; top: -2px; width: 20px; height: 20px; border: 0; border-radius: 6px;
+  .recolher { position: absolute; right: 6px; top: -4px; width: 24px; height: 24px; border: 0; border-radius: 6px;
               background: none; color: var(--suave); cursor: pointer; padding: 0; display: grid; place-items: center; }
   .recolher:hover { background: #f1f3f5; color: var(--texto); }
   .recolher svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
@@ -40,13 +41,19 @@
   #abrir { display: none; width: 44px; height: 44px; margin: 6px; border: 0; border-radius: 50%; cursor: pointer; padding: 0;
            background: #1f6b45; box-shadow: 0 3px 10px rgba(0,0,0,.3); place-items: center; }
   #abrir svg { width: 26px; height: 26px; }
+  /* recolhida com os agentes de IA ligados: anel amarelo, para o aviso não sumir (R2-05) */
+  #abrir.iaLigada { box-shadow: 0 0 0 4px var(--fixar), 0 3px 10px rgba(0,0,0,.3); }
   body.recolhido .painel { display: none; }
   body.recolhido #abrir { display: grid; }
   .bt.fim { color: var(--fim); }
   .bt.fim:hover { background: #fdecea; }
   /* X de Fim com desenho na tela: o primeiro toque arma, o segundo (em 3 s) fecha */
   .bt.fim.armado, .bt.fim.armado:hover { background: var(--fim); color: #fff; }
-  .ajuda { position: absolute; left: 8px; top: -2px; width: 20px; height: 20px; border: 0; border-radius: 6px;
+  /* agentes de IA ligados: aviso sempre à vista na alça; um toque desliga (achado 05 da auditoria da 1.4.2) */
+  .ia { position: absolute; left: 32px; top: -4px; height: 24px; padding: 0 5px; border: 0; border-radius: 6px;
+        background: var(--fixar); color: #3d2c00; font: 700 10px "Segoe UI", sans-serif; cursor: pointer; display: none; }
+  .ia.ligado { display: block; }
+  .ajuda { position: absolute; left: 6px; top: -4px; width: 24px; height: 24px; border: 0; border-radius: 6px;
            background: none; color: var(--suave); cursor: pointer; padding: 0; font: 700 12px "Segoe UI", sans-serif; }
   .ajuda:hover { background: #f1f3f5; color: var(--texto); }
   .bt.opc.ligado { background: var(--realce-fundo); color: var(--realce); }
@@ -74,6 +81,7 @@
 <div class="painel">
   <div class="alca" data-tauri-drag-region title="Arraste para mover a barra">
     <button class="ajuda" id="ajuda" data-cmd="ajuda.abrir" title="Ajuda e ajustes (F1)">?</button>
+    <button class="ia" id="ia" title="Agentes de IA ligados. Toque para desligar">IA</button>
     <button class="recolher" id="recolher" data-cmd="barra.recolher" data-args='{"recolhida":true}' title="Recolher a barra (O): vira um botão pequeno; o mouse fica livre e a tinta continua na tela">
       <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
     </button>
@@ -235,9 +243,12 @@ const aviso = msg => ponte.camada('aviso', msg);
 window.estadoCamada = e => { Object.assign(S, e); render(); };
 function lerTelas(t) { if (t && Array.isArray(t.telas)) { S.telas = t.telas; S.tela = t.atual; render(); } }   // traço feito à mão, tinta que sumiu etc.
 
-async function fixar(sim) {
+async function fixar(sim, pedido) {
   if (sim === S.fixado) return;
-  S.fixado = await ponte.fixar(sim);
+  const modo = await ponte.fixar(sim, pedido);
+  // R5-02: null é um Ctrl+Alt+F vencido (o programa já o socorreu): vale o que o socorro mostrou
+  if (typeof modo !== 'boolean') return;
+  S.fixado = modo;
   if (!sim && S.recolhido) { S.recolhido = false; render(); await ponte.recolher(false); }  // voltou a escrever: abre a barra
   render();
 }
@@ -334,16 +345,19 @@ const EXEC = {
     if (S.ampliado) await camada('ampliar', false);
     if (S.congelado) await camada('congelar', false);
     lerTelas(await ponte.mudarTela(n));
-    S.chaveTela = S.telas[n - 1].nome;
+    S.chaveTela = S.telas[n - 1].nome; geoTela = geometria(S.telas[n - 1]);   // a troca manual já é a referência (R3-04)
+    serie = { chave: '', n: 0 };   // R5-03: troca efetiva, nova série de tentativas
     limparArmado = { em: 0 };
     await camada('tela', S.chaveTela);
   },
   'captura.salvar': async () => { await soltarLaco(); return ponte.salvar(false); },
   'captura.mandar_ao_giz': async () => {
     await soltarLaco();
+    await camada('marcarEnvio');
     const r = await ponte.salvar(true);
-    // o Giz abriu atrás do anotador: a tinta já está no quadro, sai da tela (dá para desfazer) e a barra recolhe
-    if (r.giz) { await camada('limpar'); await recolher(true); }
+    // o Giz abriu atrás do anotador: a tinta que foi no quadro sai da tela (dá para desfazer) e a barra recolhe; um
+    // traço feito durante o envio não foi no quadro e fica
+    if (r.giz) { await camada('limparEnviados'); await recolher(true); }
     return r;
   },
   'captura.ler': p => ponte.capturar(p.largura_max ?? 1280),
@@ -390,8 +404,10 @@ const EXEC = {
     // estado vazio ou null), conta como desenho: na dúvida, pede confirmação em vez de fechar
     const agora = await Promise.race([ponte.camada('estado', null).catch(() => null),
       new Promise(r => setTimeout(() => r(null), 1500))]);
+    // R2-02 da 2ª auditoria: sem a resposta de agora, o último estado guardado pode estar velho (zero com tinta nova
+    // na tela): conta como desenho e pede confirmação
     const contas = [agora?.conteudo, S.conteudo, S.tracos].filter(n => typeof n === 'number' && n >= 0);
-    const resta = contas.length ? Math.max(...contas) : 1;
+    const resta = typeof agora?.conteudo === 'number' ? Math.max(...contas) : Math.max(1, ...contas);
     if (resta && ctx.origem === 'agente')
       throw new Error('há desenho na tela: só o professor fecha o anotador agora (pelo X da barra), para a tinta não se perder');
     if (resta && !p.confirmar) {
@@ -439,7 +455,7 @@ function estadoPublico() {
     cores: S.cores, tinta_some: S.some, tinta_some_segundos: S.someSegundos,
     barra_recolhida: S.recolhido, congelado: S.congelado, ampliado: S.ampliado, desenhos: S.tracos,
     pode_desfazer: S.desfazer, pode_refazer: S.refazer, selecionados: S.selecionados, canetas: S.canetas,
-    botao_da_caneta: S.botaoCaneta, tela: { largura: S.largura, altura: S.altura, numero: S.tela, telas: S.telas.length || 1 } };
+    botao_da_caneta: S.botaoCaneta, fechar_aguardando_confirmacao: Date.now() - fimArmado < 3000, tela: { largura: S.largura, altura: S.altura, numero: S.tela, telas: S.telas.length || 1 } };
 }
 const argsDe = b => JSON.parse(b.dataset.args || '{}');
 // a lista de fora traz também os botões e os atalhos, e o que estiver fora do registro (o teste exige lista vazia)
@@ -464,7 +480,7 @@ const NIVEIS = { ler: 1, agir: 2 };
 // época do nível dos agentes, que o host avança a cada troca: o pedido de agente feito numa época e ainda na fila
 // quando o professor desliga ou muda o nível não é mais feito
 let epocaAgentes = 0;
-window.agentesMudaram = e => { epocaAgentes = e; };
+window.agentesMudaram = (e, nivel) => { epocaAgentes = e; if (nivel) { S.agentes = nivel; render(); } };
 function executar(nome, args, origem = 'botao', nivel = 'agir', epoca = null) {
   const r = fila.then(async () => {
     if (origem === 'agente' && epoca !== null && epoca !== epocaAgentes)
@@ -486,6 +502,26 @@ function executar(nome, args, origem = 'botao', nivel = 'agir', epoca = null) {
 }
 // pedido da API local (o host já conferiu o token e diz o nível que o professor liberou)
 window.executarDeFora = (nome, args, nivel, epoca = null) => executar(nome, args, 'agente', nivel, epoca);
+// o X do Windows e o Alt+F4 (CloseRequested no host): um segundo pedido em até 3 s confirma, como o segundo toque no X
+window.fecharPelaJanela = () => executar('programa.fechar', Date.now() - fimArmado < 3000 ? { confirmar: true } : {}, 'botao')
+  .catch(e => aviso(e.message));
+// Ctrl+Alt+F (atalho global): vale só se o programa ainda não soltou o mouse sozinho por esse pedido (R2-03)
+// R3-02: a troca é feita na hora, fora da fila dos comandos (um envio demorado ao Giz não a atrasa), e só se o pedido
+// ainda vale; consulta que falha não troca nada
+window.atalhoF = async pedido => {
+  if (!(await ponte.atalhoVale(pedido).catch(() => false))) return;
+  await fixar(!S.fixado, pedido).catch(e => aviso(e.message));
+};
+window.socorroMouseLivre = () => {
+  S.fixado = true; render();
+  aviso('A barra demorou a responder e o mouse foi solto. Para voltar a escrever: botão da barra ou Ctrl+Alt+F');
+};
+// R4-02 da 4ª auditoria: o Windows recusou soltar o mouse no socorro; a barra continua mostrando o modo de verdade
+window.socorroFalhou = () => {
+  render();
+  // R6-04: o aviso não afirma um modo que não foi confirmado (o Ctrl+Alt+F podia ser para voltar a escrever)
+  aviso('A barra demorou a responder e o Windows recusou a troca: o modo continua o mesmo. Tente o Ctrl+Alt+F de novo ou o botão da barra');
+};
 window.tecla = k => {
   let a = ATALHOS[String(k).toLowerCase()];
   if (a?.[0] === 'ferramenta.escolher' && a[1].ferramenta === S.ferramenta && DE_NOVO[S.ferramenta]) a = DE_NOVO[S.ferramenta];
@@ -493,6 +529,16 @@ window.tecla = k => {
 };
 
 function render() {
+  const ia = $('ia'), ligados = S.agentes === 'ler' || S.agentes === 'agir';
+  ia.classList.toggle('ligado', ligados);
+  // classe própria para o anel: a .ia é a do botão da barra aberta (com posição), e o botão recolhido saía da janela (R3-03)
+  const nivel = S.agentes === 'agir' ? 'podem ver a tela e anotar' : 'podem ver a tela';
+  $('abrir').classList.toggle('iaLigada', ligados);
+  $('abrir').title = 'Toque para abrir a barra (volta a escrever); arraste para mudar de lugar' +
+    (ligados ? `. Agentes de IA ligados (${nivel}; anel amarelo): abra a barra e toque em IA para desligar` : '');
+  $('abrir').setAttribute('aria-label', $('abrir').title);
+  ia.title = S.agentes === 'agir' ? 'Agentes de IA ligados: podem ver a tela e anotar. Toque para desligar'
+    : 'Agentes de IA ligados: podem ver a tela. Toque para desligar';
   const marca = (sel, f) => document.querySelectorAll(sel).forEach(b => b.classList.toggle('ativo', f(argsDe(b))));
   marca('[data-cmd="ferramenta.escolher"]', a => a.ferramenta === S.ferramenta);
   const NOME_ESP = { fina: 'fina', media: 'média', grossa: 'grossa' };
@@ -564,10 +610,11 @@ function render() {
   // leitores de tela: o que está ligado ou escolhido não aparece só pela cor
   document.querySelectorAll('.bt.ferr, .bt.opc, .cor, .bt.tm, .pena, #quadro, #fixar').forEach(b =>
     b.setAttribute('aria-pressed', String(b.classList.contains('ativo') || b.classList.contains('ligado') || b.classList.contains('branco') || b.classList.contains('negro'))));
-  document.querySelectorAll('button[title]').forEach(b => { if (!b.getAttribute('aria-label')) b.setAttribute('aria-label', b.title); });
   const armado = Date.now() - fimArmado < 3000;
   $('fim').classList.toggle('armado', armado);
   $('fim').title = armado ? 'Toque de novo para fechar e apagar os desenhos' : 'Fechar o anotador (os desenhos se perdem)';
+  // o nome lido pelo leitor de tela acompanha o título de agora (Mouse livre, X armado): achado 14 da auditoria
+  document.querySelectorAll('button[title]').forEach(b => b.setAttribute('aria-label', b.title));
 }
 
 document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click', async () => {
@@ -608,18 +655,57 @@ document.addEventListener('keydown', e => {
   window.tecla(k);
 });
 // abriu recolhida (como o professor deixou da última vez): botão pequeno e mouse livre
+S.agentes = window.CONFIG?.agentes || 'desligado';
+if (window.CONFIG?.atalho_ocupado) setTimeout(() => aviso('Outro programa está usando o Ctrl+Alt+F: para voltar a escrever, use o botão da barra'), 2000);
+$('ia').onclick = async () => {
+  try {
+    const i = await ponte.agentes('desligado');
+    await aviso(i?.gravou === false
+      ? 'Agentes de IA desligados agora. O arquivo de ajustes está ocupado: o Giz na Tela tenta gravar de novo sozinho, a cada segundo'
+      : 'Agentes de IA desligados. Para ligar de novo: Ajuda → Agentes de IA');
+  }
+  catch (e) { aviso('Não consegui desligar os agentes: ' + (e.message || e)); }
+};
 if (window.CONFIG?.recolhida) { S.recolhido = true; fixar(true); }
 render();
 // abre com as escolhas da última vez (cor, espessura, tipos de seta e de cota, preenchimento e cores das bolinhas);
 // a camada pode ter terminado de abrir antes desta página e o primeiro aviso dela se perdeu: pede o estado de novo
 aplicarPreferencias(window.CONFIG?.preferencias).catch(() => {}).finally(() => camada('estado').catch(() => {}));
 // a tinta é guardada por tela; o botão de tela só aparece com mais de uma ligada (o projetor pode chegar depois)
-ponte?.telas().then(t => { lerTelas(t); S.chaveTela = S.telas[S.tela - 1]?.nome ?? 'tela 1'; return camada('tela', S.chaveTela); }).catch(() => {});
-setInterval(() => ponte?.telas().then(t => {
+// a geometria de partida já vale como referência: uma mudança antes da primeira sondagem também é vista (R2-06)
+ponte?.telas().then(t => { lerTelas(t); S.chaveTela = S.telas[S.tela - 1]?.nome ?? 'tela 1'; geoTela = geometria(S.telas[S.tela - 1]);
+  return camada('tela', S.chaveTela); }).catch(() => {});
+// a mesma tela pode mudar de resolução, de escala ou de lugar (achado 08 da auditoria da 1.4.2): a camada e a barra
+// voltam a cobrir a tela inteira
+const geometria = m => (m ? `${m.x},${m.y} ${m.largura}x${m.altura} @${m.escala}` : '');
+let geoTela = '', serie = { chave: '', n: 0 };
+setInterval(() => (avisarAbertura(), ponte?.telas().then(async t => {
   lerTelas(t);
-  const nome = S.telas[S.tela - 1]?.nome;
-  if (S.chaveTela && nome && nome !== S.chaveTela) executar('tela.escolher', { tela: S.tela }, 'atalho').catch(() => {});
-}).catch(() => {}), 3000);
+  const m = S.telas[S.tela - 1], nome = m?.nome, g = geometria(m);
+  // R3-04, R4-03 e R5-03: até 3 tentativas automáticas por episódio, contadas por tela (nome) e geometria de destino.
+  // A série recomeça quando a tela ou a geometria mudam de verdade (projetor ligado, troca manual, resolução nova) ou
+  // quando nada mais precisa de correção; a falha conta como tentativa, e a correção só se confirma pela medida seguinte
+  const chave = `${nome ?? ''}|${g}`;
+  if (chave !== serie.chave) serie = { chave, n: 0 };
+  const trocou = !!(S.chaveTela && nome && nome !== S.chaveTela);
+  // também se a camada não cobre a tela (a resolução mudou antes da primeira sondagem, com o programa ainda abrindo)
+  const fora = m && S.largura > 0 && m.escala > 0 &&
+    (Math.abs(S.largura - m.largura / m.escala) > 2 || Math.abs(S.altura - m.altura / m.escala) > 2);
+  const nova = g !== geoTela;
+  if (!trocou && !nova && !fora) { serie.n = 0; return; }
+  if (!g || serie.n >= 3) return;
+  serie.n++;
+  if (trocou) return executar('tela.escolher', { tela: S.tela }, 'atalho').catch(() => {});
+  geoTela = g;
+  try { lerTelas(await ponte.mudarTela(S.tela)); } catch { /* a próxima sondagem tenta de novo, dentro do limite */ }
+}).catch(() => {})), 3000);
+// a barra pintou: a tela de abertura (nativa, src/abertura.rs) pode sumir. R4-07: se o aviso for recusado, a sondagem
+// de 3 s repete até ele chegar
+let aberturaAvisada = false;
+function avisarAbertura() {
+  if (!aberturaAvisada) ponte?.aberturaPronta?.().then(() => { aberturaAvisada = true; }, () => {});
+}
+requestAnimationFrame(() => requestAnimationFrame(avisarAbertura));
 </script>
 </body>
 </html>

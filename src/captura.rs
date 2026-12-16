@@ -254,27 +254,40 @@ pub fn salvar(app: &AppHandle, giz: bool) -> Result<Value, String> {
     let (img, escala) = retratar(app, &["barra", "ajuda"])?;
     let dados = png(&img)?;
     let t = sistema::agora();
-    let pasta = pasta_capturas(app)?;
-    std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
-    let mut arq = pasta.join(format!("{}.png", nome_arquivo(&t)));
-    // dois salvamentos no mesmo segundo não se sobrescrevem
-    let mut n = 2;
-    while arq.exists() {
-        arq = pasta.join(format!("{}-{n}.png", nome_arquivo(&t)));
-        n += 1;
-    }
-    std::fs::write(&arq, &dados).map_err(|e| e.to_string())?;
-    let arquivo = arq.display().to_string();
-    let mut r = json!({ "arquivo": arquivo, "giz": false, "mensagem": format!("Imagem salva em {arquivo}") });
-    if giz {
+    let gravar = || -> Result<String, String> {
+        let pasta = pasta_capturas(app)?;
+        std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
+        let mut arq = pasta.join(format!("{}.png", nome_arquivo(&t)));
+        // dois salvamentos no mesmo segundo não se sobrescrevem
+        let mut n = 2;
+        while arq.exists() {
+            arq = pasta.join(format!("{}-{n}.png", nome_arquivo(&t)));
+            n += 1;
+        }
+        std::fs::write(&arq, &dados).map_err(|e| e.to_string())?;
+        Ok(arq.display().to_string())
+    };
+    let r;
+    if !giz {
+        let arquivo = gravar()?;
+        r = json!({ "arquivo": arquivo, "giz": false, "mensagem": format!("Imagem salva em {arquivo}") });
+    } else {
+        // achado 04 da auditoria da 1.4.2: a captura mandada ao Giz Livre só fica em Documentos com a opção
+        // "Guardar cópia" ligada (desligada de fábrica) ou se o envio falhar, para a imagem não se perder
+        let copia = app.state::<Estado>().config.lock().unwrap().guardar_copia;
+        let antes = if copia { Some(gravar()?) } else { None };
         match mandar_ao_giz(app, &dados, img.largura, img.altura, escala, &t) {
             Ok(titulo) => {
-                r["giz"] = json!(true);
-                r["quadro"] = json!(titulo);
-                r["mensagem"] = json!(format!("Mandado ao Giz Livre: quadro \"{titulo}\". A tinta saiu da tela e a barra \
-                    recolheu para você usar o Giz (Ctrl+Z, com a barra aberta, traz a tinta de volta)"));
+                let onde = antes.as_ref().map(|a| format!(" Uma cópia ficou em {a}.")).unwrap_or_default();
+                r = json!({ "arquivo": antes, "giz": true, "quadro": titulo,
+                    "mensagem": format!("Mandado ao Giz Livre: quadro \"{titulo}\".{onde} A tinta saiu da tela e a barra \
+                        recolheu para você usar o Giz (Ctrl+Z, com a barra aberta, traz a tinta de volta)") });
             }
-            Err(e) => r["mensagem"] = json!(format!("Não foi para o Giz ({e}). Imagem salva em {arquivo}")),
+            Err(e) => {
+                let arquivo = match antes { Some(a) => a, None => gravar()? };
+                r = json!({ "arquivo": arquivo, "giz": false,
+                    "mensagem": format!("Não foi para o Giz ({e}). Para não perder a imagem, ela ficou em {arquivo}") });
+            }
         }
     }
     let msg = r["mensagem"].as_str().unwrap_or_default().to_string();

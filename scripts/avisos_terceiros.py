@@ -22,10 +22,29 @@ while fila:
             vistos.add(d["pkg"])
             fila.append(d["pkg"])
 
+MIT = """MIT License
+
+Copyright (c) {autores}
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
 lista = sorted((pacotes[i] for i in vistos), key=lambda p: (p["name"], p["version"]))
 partes = ["# Avisos de terceiros do Giz na Tela\n",
           "O Giz na Tela (licença MIT, ver LICENSE) é feito com as bibliotecas abaixo, cada uma com a sua licença. "
-          "Usa também o WebView2 do Windows, que já vem com o sistema e não é distribuído com o programa.\n",
+          "Usa também o WebView2 da Microsoft, que já vem no Windows 10 e 11 atualizados: o programa e o pacote comum não "
+          "o levam; só o pacote para escola sem internet leva junto o instalador oficial da Microsoft, sem mudança, "
+          "com a licença dela. As bibliotecas com licença MPL-2.0 são usadas sem mudança; o código-fonte de cada uma, na "
+          "versão da lista, está em crates.io.\n",
           "| Biblioteca | Versão | Licença |", "|---|---|---|"]
 partes += [f"| {p['name']} | {p['version']} | {p.get('license') or 'ver texto'} |" for p in lista]
 partes.append("\n## Textos das licenças\n")
@@ -34,7 +53,16 @@ for p in lista:
     arqs = sorted(a for a in pasta.iterdir() if a.is_file() and a.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")))
     partes.append(f"### {p['name']} {p['version']}\n")
     if not arqs:
-        partes.append(f"Licença: {p.get('license')}. O pacote não traz o texto; vale o texto padrão dessa licença.\n")
+        # o pacote não traz o arquivo (achado 11 da auditoria da 1.4.2): vai o texto padrão, com os autores do pacote
+        autores = ", ".join(p.get("authors") or []) or f"os autores de {p['name']}"
+        if (p.get("license") or "").startswith("MIT"):
+            partes.append(f"Licença: MIT. O pacote não traz o arquivo; segue o texto padrão.\n\n```\n{MIT.format(autores=autores)}\n```\n")
+        elif "MPL-2.0" in (p.get("license") or ""):
+            partes.append(f"Licença: MPL-2.0 ({autores}). O pacote não traz o arquivo; o texto está em "
+                          "https://mozilla.org/MPL/2.0/ e o código-fonte desta versão em "
+                          f"https://crates.io/crates/{p['name']}/{p['version']}.\n")
+        else:
+            partes.append(f"Licença: {p.get('license')} ({autores}). O pacote não traz o arquivo; vale o texto padrão dessa licença.\n")
     for a in arqs:
         partes.append(f"`{a.name}`\n\n```\n{a.read_text(encoding='utf-8', errors='replace').strip()}\n```\n")
 (RAIZ / "THIRD-PARTY-NOTICES.md").write_text("\n".join(partes), encoding="utf-8", newline="\n")

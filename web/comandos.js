@@ -189,7 +189,8 @@ const COMANDOS = [
     parametros: { itens: { tipo: 'itens', min: 1, max: 100 } } },
   { nome: 'estado.ler', nivel: 'ler',
     descricao: 'Estado do anotador: ferramenta, cor, espessura, modo, quadro, congelado, ampliado, quantidade de ' +
-      'desenhos, objetos escolhidos pelo laço, canetas prontas e a tela (tamanho, número e quantas há).' },
+      'desenhos, objetos escolhidos pelo laço, canetas prontas, a tela (tamanho, número e quantas há) e se o fechar ' +
+      'espera o segundo toque no X.' },
   { nome: 'comandos.listar', nivel: 'ler', descricao: 'Lista os comandos, os atalhos de teclado e os botões da barra.' },
   { nome: 'modo.voltar_um_passo', nivel: 'agir', aviso: () => 'voltou um passo',
     descricao: 'O que o Esc faz: solta o que o laço pegou, desliga o ampliar, depois o congelar, depois o quadro, volta para a caneta e, já ' +

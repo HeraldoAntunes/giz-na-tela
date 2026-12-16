@@ -37,21 +37,22 @@ digitalizadora. Livre, gratuito e sem internet.</p>
 
 ## Qual arquivo baixar?
 
-Versão de agora: **1.4.2** ([todas as versões](https://github.com/HeraldoAntunes/giz-na-tela/releases)).
+Versão de agora: **1.4.3** ([todas as versões](https://github.com/HeraldoAntunes/giz-na-tela/releases)).
 
 | Para quê | Baixar |
 |---|---|
-| **Instalar no computador (Windows)** | [**Instalar-GizNaTela-1.4.2.zip**](https://github.com/HeraldoAntunes/giz-na-tela/releases/download/v1.4.2/Instalar-GizNaTela-1.4.2.zip) |
-| Escola sem internet (leva o WebView2 da Microsoft junto) | [GizNaTela-1.4.2-sem-internet.zip](https://github.com/HeraldoAntunes/giz-na-tela/releases/download/v1.4.2/GizNaTela-1.4.2-sem-internet.zip) |
-| Usar sem instalar (versão portátil, para pendrive) | [GizNaTela-1.4.2-portatil.zip](https://github.com/HeraldoAntunes/giz-na-tela/releases/download/v1.4.2/GizNaTela-1.4.2-portatil.zip) |
+| **Instalar no computador (Windows)** | [**Instalar-GizNaTela-1.4.3.zip**](https://github.com/HeraldoAntunes/giz-na-tela/releases/download/v1.4.3/Instalar-GizNaTela-1.4.3.zip) |
+| Escola sem internet (leva o WebView2 da Microsoft junto) | [GizNaTela-1.4.3-sem-internet.zip](https://github.com/HeraldoAntunes/giz-na-tela/releases/download/v1.4.3/GizNaTela-1.4.3-sem-internet.zip) |
+| Usar sem instalar (versão portátil, para pendrive) | [GizNaTela-1.4.3-portatil.zip](https://github.com/HeraldoAntunes/giz-na-tela/releases/download/v1.4.3/GizNaTela-1.4.3-portatil.zip) |
 
-Extraia o zip (botão direito, **Extrair tudo**) e dê dois cliques em **Instalar-GizNaTela-1.4.2.exe**. O instalador
+Extraia o zip (botão direito, **Extrair tudo**) e dê dois cliques em **Instalar-GizNaTela-1.4.3.exe**. O instalador
 é o próprio programa: ele pergunta se instala na sua conta ou se só abre, sem instalar. Quem tem a 1.3.x ou anterior
 instala assim, por cima (o "Procurar versão nova" da 1.3.x não acha o instalador dentro do zip); da 1.4.0 em diante,
 a atualização pela ajuda volta a funcionar.
 
-Se o Windows avisar "o Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo** (o
-programa é gratuito e não tem assinatura paga). Quem quiser conferir os arquivos encontra, na
+Baixe só por esta página do GitHub. Se o Windows avisar "o Windows protegeu o computador", confira primeiro que o
+arquivo veio daqui e só então clique em **Mais informações → Executar assim mesmo** (o programa é gratuito e não tem
+assinatura paga). Quem quiser conferir os arquivos encontra, na
 [página de versões](https://github.com/HeraldoAntunes/giz-na-tela/releases), o SHA-256 de cada um (uma "impressão
 digital" do arquivo, no `SHA256SUMS.txt`) e a assinatura gratuita do Sigstore (o `.sigstore.json`), que mostra que o
 arquivo saiu deste repositório pelo GitHub. Quem não vai conferir pode ignorar esses arquivos.
@@ -70,8 +71,9 @@ O catálogo do winget pode demorar alguns dias para receber a versão mais nova.
 valendo do mesmo jeito.
 
 - **Grátis e livre:** licença [MIT](LICENSE). Use, copie e distribua à vontade, inclusive em escolas e redes de ensino.
-- **Sem internet, sem conta, sem anúncios:** nada sai do computador; só a procura de versão nova, quando você clica,
-  consulta o GitHub.
+- **Sem internet, sem conta, sem anúncios:** o programa não manda nada para fora; só a procura de versão nova, quando
+  você clica, consulta o GitHub. O componente WebView2 do Windows pode fazer conexões próprias, e os agentes de IA,
+  se você ligar, leem a tela pelo próprio computador (detalhes em [Privacidade](#privacidade)).
 - **Pequeno:** um programa só, de cerca de 6 MB (o zip baixado tem 1,7 MB), sem nada a mais para instalar no
   Windows 11.
 
@@ -216,7 +218,9 @@ python tests\testar_versao.py
 python tests\testar_comandos.py
 ```
 
-O programa sai em `target\release\GizNaTela.exe`. O teste de comandos abre o programa com pastas temporárias, cobre a
+O programa sai em `target\release\GizNaTela.exe`. Essa receita é para uso próprio: o executável guarda o caminho da
+pasta onde foi compilado. Para distribuir, use `installer\build.ps1`, que remapeia esses caminhos (`--remap-path-prefix`)
+e confere o binário final. O teste de comandos abre o programa com pastas temporárias, cobre a
 tela por alguns segundos e confere cada comando, a segurança da API, os níveis dos agentes e o MCP. O instalador e a
 versão portátil saem de `installer\build.ps1`: o instalador é o próprio `GizNaTela.exe` com outro nome
 (`src/instalador.rs`), sem Inno, NSIS nem MSI.
@@ -228,7 +232,8 @@ versão nova**, na ajuda: aí consulta a página do programa no GitHub. Se você
 lá e confere se o arquivo é o original antes de abrir.
 
 As imagens e os ajustes ficam só no seu computador. "Mandar ao Giz Livre" entrega a imagem ao Giz Livre aberto no
-mesmo computador, sem passar pela internet. Os agentes de IA vêm desligados; se você ligar, só programas do próprio
+mesmo computador, sem passar pela internet; uma cópia em Documentos só fica se você ligar "Guardar cópia das capturas
+enviadas" na ajuda, ou se o envio falhar (para a imagem não se perder). Os agentes de IA vêm desligados; se você ligar, só programas do próprio
 computador conseguem usar, e com um código de acesso que o Giz na Tela cria e guarda.
 
 A janela do Giz na Tela é desenhada pelo WebView2, um componente da Microsoft que vem no Windows. O WebView2 pode
@@ -253,7 +258,7 @@ Cada versão fica arquivada no Zenodo com DOI. O DOI geral, que leva sempre à v
 ## Registro
 
 Programa de computador registrado no INPI (Instituto Nacional da Propriedade Industrial) sob o nº
-**BR 51 2026 010708-3**, com o certificado publicado na Revista da Propriedade Industrial nº 2915, de 17/11/2026.
+**BR 51 2026 010708-3** (registro feito sobre a versão 1.4.1), com o certificado publicado na Revista da Propriedade Industrial nº 2915, de 17/11/2026.
 O registro prova a autoria e a data; o programa continua livre, sob a licença MIT.
 
 ## Como foi feito
@@ -265,7 +270,9 @@ próprio; ideias de recursos vieram do uso de outros anotadores de tela em sala 
 ## Licença
 
 MIT, © 2026 Heraldo Antunes. As bibliotecas usadas e as licenças delas estão em
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). A bandeira do Brasil (`web/bandeira-brasil.svg` e
+`docs/img/bandeira-brasil.svg`) vem do Wikimedia Commons (`File:Flag_of_Brazil.svg`), em domínio público, e não está
+sob a licença MIT do programa.
 
 ## Programas Livres <img src="docs/img/bandeira-brasil.svg" alt="Brasil" title="Feito no Brasil" width="20" height="14">
 

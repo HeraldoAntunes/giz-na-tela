@@ -46,6 +46,7 @@ const S = { escala: null, cor: '#2e9d4a', largura: 4, ferramenta: 'caneta', borr
 // o laço guarda os próprios objetos escolhidos (eles nunca mudam: mover ou pintar troca por outros)
 let sel = new Set();
 // desfazer e refazer guardam a lista inteira antes de cada mudança (os itens nunca mudam depois de prontos)
+let enviados = new Set();   // a tinta que foi na imagem mandada ao Giz Livre
 function guardar() { S.passado.push(S.tracos); if (S.passado.length > 300) S.passado.shift(); S.futuro = []; }
 function acrescentar(t) {
   guardar();
@@ -275,7 +276,8 @@ function atualizarCursor() {
   let cur;
   if (f === 'texto') cur = 'text';
   else if (f === 'ampliar') cur = 'zoom-in';
-  else if (f === 'lupa') cur = 'none';
+  // a lupa só esconde o ponteiro quando há retrato para ela ampliar (R3-05: sem retrato, o ponteiro fica à vista)
+  else if (f === 'lupa') cur = document.getElementById('congelado').style.display === 'block' ? 'none' : 'default';
   else if (f === 'holofote') cur = 'crosshair';
   else if (f === 'mover') cur = movendo ? 'grabbing' : 'grab';
   else if (f === 'laco') cur = movendo ? 'grabbing' : 'crosshair';
@@ -375,9 +377,10 @@ async function congelar(sim, sozinho = false) {
       congelado.src = await window.ponte.congelar();
       await congelado.decode();
     } catch (e) { console.error(e); camada.aviso('Não consegui retratar a tela. Tente de novo.'); avisarBarra(); return false; }
-    congelado.style.display = 'block'; congeladoSozinho = sozinho;
+    congelado.style.display = 'block'; congeladoSozinho = sozinho; atualizarCursor();
   } else if (!sim) {
     congelado.style.display = 'none'; congelado.removeAttribute('src'); congeladoSozinho = false;
+    esconderLupa(); atualizarCursor();
     ampliarEm(0, 0, 1);
   }
   avisarBarra(); return true;
@@ -398,6 +401,8 @@ function estado() {
 function avisarBarra() { window.ponte?.estadoCamada(estado()); }
 // lupa: círculo que acompanha o ponteiro e mostra, aumentado, o retrato congelado com a tinta por cima
 const lupa = document.getElementById('lupa'), lctx = lupa.getContext('2d');
+// sem retrato por baixo a lupa não aparece, e o círculo é limpo para não levar a imagem de uma tela para outra
+function esconderLupa() { lupa.style.display = 'none'; lctx.clearRect(0, 0, lupa.width, lupa.height); }
 function moverLupa(sx, sy) {
   if (congelado.style.display !== 'block') return;
   const r = devicePixelRatio || 1, L = 240;
@@ -563,7 +568,7 @@ function abrirEscrita(x, y) {
   el.addEventListener('keydown', e => {
     e.stopPropagation();
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); terminarEscrita(); }
-    if (e.key === 'Escape') { e.preventDefault(); terminarEscrita(true); }
+    if (e.key === 'Escape') { e.preventDefault(); terminarEscrita(); }   // Esc não apaga: o texto fica (achado 10)
   });
   setTimeout(() => el.focus(), 0);
 }
@@ -673,7 +678,7 @@ function abrirMedida(t) {
   el.addEventListener('keydown', e => {
     e.stopPropagation();
     if (e.key === 'Enter') { e.preventDefault(); terminarEscrita(); }
-    if (e.key === 'Escape') { e.preventDefault(); terminarEscrita(true); }
+    if (e.key === 'Escape') { e.preventDefault(); terminarEscrita(); }   // Esc não apaga: o texto fica (achado 10)
   });
   setTimeout(() => el.focus(), 0);
 }
@@ -751,6 +756,14 @@ window.camada = {
     return estado();
   },
   limpar() { terminarEscrita(true); sel = new Set(); if (S.tracos.length) guardar(); S.tracos = []; redesenhar(); atualizarCursor(); return estado(); },
+  // mandar ao Giz Livre (achado 07 da auditoria da 1.4.2): marca a tinta que vai na imagem e, depois do envio, tira só
+  // ela; o que foi escrito enquanto o envio andava fica na tela
+  marcarEnvio() { terminarEscrita(); enviados = new Set(S.tracos); return estado(); },
+  limparEnviados() {
+    const fica = S.tracos.filter(t => !enviados.has(t));
+    if (fica.length !== S.tracos.length) { sel = new Set(); guardar(); S.tracos = fica; redesenhar(); atualizarCursor(); }
+    enviados = new Set(); return estado();
+  },
   // quadro: 'branco' ou 'negro' cobre a tela com um fundo liso; 'tela' volta a mostrar os programas
   quadro(q) {
     const f = document.getElementById('fundo'), liso = q === 'branco' || q === 'negro';
@@ -775,10 +788,10 @@ window.camada = {
   escrevendo(sim) { document.body.classList.toggle('escrevendo', sim); return estado(); },
   botao(acao) { S.botaoCaneta = ['borracha', 'marca', 'reta', 'mover', 'laco'].includes(acao) ? acao : 'nada'; return estado(); },
   // trocou de tela: guarda a tinta (com o Desfazer) da tela de antes e traz a da nova
-  tela(chave) {
+  async tela(chave) {
     chave = String(chave);
     if (S.chaveTela !== null && S.chaveTela !== chave) {
-      terminarEscrita(); sel = new Set();
+      terminarEscrita(); sel = new Set(); esconderLupa();
       PAGINAS[S.chaveTela] = { tracos: S.tracos, passado: S.passado, futuro: S.futuro };
       ({ tracos: S.tracos, passado: S.passado, futuro: S.futuro } = PAGINAS[chave] || { tracos: [], passado: [], futuro: [] });
       S.tracos = vivos(S.tracos);   // a tinta que some e venceu enquanto esta tela estava fora não volta
@@ -786,6 +799,11 @@ window.camada = {
       ajustar(); atualizarCursor(); avisarBarra();
     }
     S.chaveTela = chave;
+    // a lupa continua na mão e ficou sem retrato (outra tela, ou a mesma pedida de novo): retrato novo, já da tela de
+    // agora (achado 02 e R2-07). Se não der, o ponteiro volta a aparecer e o aviso diz como retomar
+    if (S.ferramenta === 'lupa' && congelado.style.display !== 'block' && !(await congelar(true, true))) {
+      camada.aviso('A lupa ficou sem o retrato da tela: toque na lupa de novo');
+    }
     return estado();
   },
   // o laço: escolher pelo contorno, mover, pintar, apagar ou soltar o grupo

@@ -142,6 +142,23 @@ def perto(c1, c2, tol=40):
 
 
 # ---------- o programa ----------
+def motivo_do_fechar(resposta, saiu):
+    """R5-04: por que o teste precisou encerrar o processo ("" se ele saiu sozinho depois de aceitar fechar)"""
+    if resposta is None or resposta[0] == "erro":
+        return f"o pedido de fechar falhou ({resposta[1] if resposta else 'sem resposta'})"
+    status, corpo = resposta
+    if status != 200:
+        return f"recusa: o programa não aceitou fechar ({status} {str(corpo)[:120]})"
+    if not (isinstance(corpo, dict) and (corpo.get("valor") or {}).get("fechou")):
+        return f"o programa respondeu sem fechar ({str(corpo)[:120]})"
+    return "" if saiu else "TRAVOU: aceitou fechar e não saiu em 10 s"
+
+
+def fechar_e_falha(motivo):
+    """R6-05: aceitar fechar e não sair é falha da bateria (a recusa prevista e a falha do pedido ficam como aviso)"""
+    return motivo.startswith("TRAVOU")
+
+
 class Anotador:
     # config_extra None: deixa o config.json como está (para testar um arquivo estragado)
     def __init__(self, exe, dados, capturas, nivel="agir", porta_giz=None, config_extra={}, conexao_giz=None):
@@ -164,8 +181,9 @@ class Anotador:
         self.perfil = Path(tempfile.mkdtemp(prefix="giz-perfil-"))
         PERFIS.append(self.perfil)
         self.proc = subprocess.Popen(args, env={**os.environ, "WEBVIEW2_USER_DATA_FOLDER": str(self.perfil)})
-        for _ in range(100):
-            if (self.dados / "agente" / "porta").exists():
+        # até 60 s: numa VM com o WebView2 frio a abertura passou de 20 s (1.4.2 e 1.4.3, 15/12/2026)
+        for _ in range(600):
+            if (self.dados / "agente" / "porta").exists() or self.proc.poll() is not None:
                 break
             time.sleep(0.1)
         time.sleep(1.5)   # as páginas da barra e da camada terminam de carregar
@@ -203,13 +221,28 @@ class Anotador:
         return ler_png(dados)
 
     def fechar(self):
+        """R5-04 da 5ª auditoria: depois das conferências, limpa a tinta desta instância de teste (com desenho o agente
+        não fecha: regra do produto) e separa recusa, falha do pedido e saída travada"""
         if self.proc.poll() is None:
+            resposta, saiu = None, False
             try:
-                self.cmd("programa.fechar", confirmar=True)
-                self.proc.wait(10)
+                self.cmd("desenho.limpar")
+                resposta = self.cmd("programa.fechar", confirmar=True)
             except Exception as e:
+                resposta = ("erro", e.__class__.__name__)
+            if resposta and resposta[0] == 200:
+                try:
+                    self.proc.wait(10)
+                    saiu = True
+                except subprocess.TimeoutExpired:
+                    pass
+            motivo = motivo_do_fechar(resposta, saiu)
+            if motivo:
                 # o programa tinha de sair sozinho (com o vigia, em até ~3,5 s): matar aqui pode deixar ajustes sem gravar
-                print(f"  AVISO: o programa não saiu sozinho e foi encerrado pelo teste ({e.__class__.__name__})")
+                if fechar_e_falha(motivo):
+                    confere(False, f"{motivo}; o teste encerrou o processo")
+                else:
+                    print(f"  AVISO: {motivo}; o teste encerrou o processo")
                 self.proc.kill()
         time.sleep(1)
         fechar_webview_do_perfil(self.perfil)
@@ -665,6 +698,8 @@ def t_giz(a, giz_info):
     quadros = json.load(urllib.request.urlopen(req))
     e = a.estado()
     confere(r["giz"] and any(q["title"] == r["quadro"] for q in quadros), "captura.mandar_ao_giz cria o quadro no Giz")
+    # achado 04 da auditoria da 1.4.2: "Guardar cópia" vem desligado; com o envio certo, nada fica em Documentos
+    confere(r.get("arquivo") is None, "envio certo com a opção de fábrica: nenhuma cópia na pasta de capturas")
     confere(e["desenhos"] == 0 and e["barra_recolhida"], "depois de mandar: a tinta sai e a barra recolhe")
     a.valor("barra.recolher", recolhida=False)
     confere(a.valor("desenho.desfazer")["desenhos"] == 1, "Ctrl+Z traz a tinta mandada ao Giz de volta")
@@ -780,13 +815,37 @@ def janela(titulo):
     return u.FindWindowW(None, titulo)
 
 
+def esperar_confirmacao_expirar(estado, dormir=time.sleep, agora=time.monotonic, armar_s=10.0, expirar_s=8.0):
+    """R4-05 da 4ª auditoria: depois de um pedido de fechar com desenho, espera a barra ARMAR a confirmação (o aviso do
+    segundo toque) e depois a confirmação EXPIRAR, lendo o estado, em vez de um intervalo fixo: a janela de 3 s começa
+    quando a barra termina de consultar a camada, e essa consulta pode demorar. Devolve (armou, expirou)"""
+    armou = expirou = False
+    fim = agora() + armar_s
+    while agora() < fim:
+        if estado().get("fechar_aguardando_confirmacao"):
+            armou = True
+            break
+        dormir(0.1)
+    fim = agora() + expirar_s
+    while armou and agora() < fim:
+        if not estado().get("fechar_aguardando_confirmacao"):
+            expirou = True
+            break
+        dormir(0.1)
+    dormir(0.2)   # folga: o relógio da barra e o do teste não andam juntos
+    return armou, expirou
+
+
 def t_alt_f4(a):
     a.valor("texto.escrever", texto="Alt+F4", x=100, y=160)
     u = ctypes.windll.user32
     u.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+    # um pedido de cada vez: desde a 1.4.3 (R2-02), um segundo Alt+F4 em até 3 s confirma o fechamento, como o segundo
+    # toque no X. R4-05: o próximo só vai depois de a confirmação do anterior expirar de verdade
     for titulo in ("Giz na Tela - camada", "Giz na Tela"):
         u.PostMessageW(janela(titulo), 0x0010, None, None)   # WM_CLOSE, o que o Alt+F4 manda
-        time.sleep(1.0)
+        armou, expirou = esperar_confirmacao_expirar(lambda: a.estado() if a.proc.poll() is None else {})
+        confere(armou and expirou, f"Alt+F4 em \"{titulo}\" com desenho pede confirmação, e ela expira")
         confere(a.proc.poll() is None and janela(titulo) and a.estado()["desenhos"] >= 1,
                 f"Alt+F4 em \"{titulo}\" com desenho não fecha nem perde a tinta")
     a.valor("desenho.limpar")
@@ -1021,9 +1080,21 @@ def main():
         a6 = Anotador(exe, dados, capturas, "agir", porta_giz, None)
         try:
             h, r = posicao_da_barra()
-            confere(r[:2] == (130, 110), f"config.json estragado: o programa usa a cópia de segurança ({r[:2]})")
+            # a barra não passa da borda de baixo: numa tela baixa (a VM de 743 px) o y fica no limite
+            limite = ctypes.windll.user32.GetSystemMetrics(1) - (r[3] - r[1])
+            confere(r[:2] == (130, min(110, limite)), f"config.json estragado: o programa usa a cópia de segurança ({r[:2]})")
+            # achado 01 da auditoria da 1.4.2: recuperado do .bak, os agentes voltam desligados (a API recusa)
+            confere(not (dados / "agente" / "token").exists(), "recuperado do .bak: agentes desligados, sem senha")
         finally:
-            a6.fechar()
+            # sem agentes, fecha pelo X (WM_CLOSE na barra), como o professor; sem tinta, sai sem perguntar
+            ctypes.windll.user32.PostMessageW(h, 0x10, 0, 0)
+            try:
+                a6.proc.wait(15)
+            except subprocess.TimeoutExpired:
+                print("  AVISO: o programa não saiu pelo X e foi encerrado pelo teste")
+                a6.proc.kill()
+            time.sleep(1)
+            fechar_webview_do_perfil(a6.perfil)
         # ao fechar, o programa regrava os ajustes por cima do config.json estragado (T1, 10/12/2026: quando ele não
         # saía, o teste o matava e o arquivo estragado ficava, e a abertura seguinte quebrava ao ler)
         try:

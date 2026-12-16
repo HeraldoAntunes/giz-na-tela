@@ -98,6 +98,10 @@ Copy-Item $wv2, LICENSE, THIRD-PARTY-NOTICES.md, README.md $sem
 Compress-Archive -Path "$sem\*" -DestinationPath "dist\GizNaTela-$versao-sem-internet.zip"
 Remove-Item $sem -Recurse -Force
 
+# 5b) R5-05: o manifesto e o VERSIONINFO lidos dos recursos do exe de DENTRO de cada zip (o que vai para o professor)
+python tests\recursos_exe.py --versao $versao --zip "dist\Instalar-GizNaTela-$versao.zip" --zip "dist\GizNaTela-$versao-portatil.zip" --zip "dist\GizNaTela-$versao-sem-internet.zip"
+if ($LASTEXITCODE -ne 0) { throw 'manifesto ou VERSIONINFO errado no exe de um dos zips' }
+
 # 6) Microsoft Defender (0 = nada encontrado)
 # obrigatório: sem o Defender, o pacote não sai (auditoria de 29/10: antes ele era pulado em silêncio)
 $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"

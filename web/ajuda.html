@@ -127,10 +127,14 @@
     estiver ligada. Salvar, copiar, congelar e a lupa usam a tela onde a tinta está.</p>
   <h2>Guardar o que foi escrito</h2>
   <p><b>Salvar</b> grava a tela com a tinta como imagem em <span data-info="capturas">Documentos\Giz na Tela\capturas</span>.
-    <b>Mandar ao Giz Livre</b> transforma a tela num quadro novo do Giz Livre (abre o Giz se estiver fechado); depois a
-    tinta sai da tela (<kbd>Ctrl</kbd>+<kbd>Z</kbd> traz de volta) e a barra recolhe. <b>Copiar</b> (<kbd>Ctrl</kbd>+<kbd>C</kbd>)
+    <b>Mandar ao Giz Livre</b> transforma a tela num quadro novo do Giz Livre (abre o Giz se estiver fechado; tudo o que
+    estiver na tela entra na imagem: feche antes avisos e mensagens que não devem ir); depois a tinta sai da tela (<kbd>Ctrl</kbd>+<kbd>Z</kbd> traz de volta) e a barra recolhe. <b>Copiar</b> (<kbd>Ctrl</kbd>+<kbd>C</kbd>)
     põe a tela com a tinta na área de transferência, para colar com <kbd>Ctrl</kbd>+<kbd>V</kbd> num documento, numa
     prova ou no e-mail.</p>
+  <p><label><input type="checkbox" id="guardarCopia"> Guardar cópia das capturas enviadas ao Giz Livre</label>
+    <span id="copiaMsg" aria-live="polite"></span><br>
+    <small>Desligado (de fábrica), a imagem mandada ao Giz Livre fica só no quadro dele. Se o envio falhar, a imagem é
+    guardada na pasta de capturas mesmo assim, para não se perder, e o aviso diz onde.</small></p>
   <h2>Fechar</h2>
   <p>O X vermelho fecha o Giz na Tela. Se houver desenho na tela, o primeiro toque só avisa; toque de novo em até 3
     segundos para fechar (os desenhos se perdem: salve antes, se quiser guardar).</p>
@@ -182,7 +186,8 @@
   <p>Na configuração de servidores MCP do seu assistente, acrescente:</p>
   <pre id="mcpConfig"></pre>
   <button class="btn" id="copiar">Copiar</button>
-  <p class="aviso">Desligar e ligar de novo troca a senha: os agentes antigos param de funcionar.</p>
+  <p class="aviso">Com os agentes ligados, a barra mostra <b>IA</b> ao lado do <b>?</b>; um toque nele desliga na hora.
+    Desligar apaga a senha e ligar de novo cria outra: os agentes antigos param de funcionar.</p>
 </section>
 
 <section id="sobre">
@@ -190,7 +195,7 @@
     <dt>Autor</dt><dd>© 2026 Heraldo Antunes</dd>
     <dt>Licença</dt><dd>Software livre, licença MIT: uso, cópia, modificação e distribuição gratuitos, mantendo o aviso de
       licença.</dd>
-    <dt>Registro</dt><dd>Programa de computador registrado no INPI sob o nº BR 51 2026 010708-3.</dd>
+    <dt>Registro</dt><dd>Programa de computador registrado no INPI sob o nº BR 51 2026 010708-3 (registro feito sobre a versão 1.4.1).</dd>
     <dt>Código e versões novas</dt><dd>github.com/HeraldoAntunes/giz-na-tela. O programa só consulta a internet quando
       você clica em <b>Procurar versão nova</b>, e nada se instala sem você mandar.
       <p><button class="btn" id="procurar">Procurar versão nova</button> <span id="versaoMsg" aria-live="polite"></span></p>
@@ -259,28 +264,49 @@ $('tabAtalhos').innerHTML = Object.entries(ATALHOS).filter(([k]) => k !== '=')
   `<tr><td>${nomeTecla('ctrl+alt+f')}</td><td>Voltar a escrever de qualquer programa</td></tr>`;
 
 const ponte = window.ponte;
+// R2-01 da 2ª auditoria: a escolha vale agora, mas o arquivo de ajustes não foi gravado
+const NAO_GRAVOU = ' ATENÇÃO: não consegui gravar a escolha (arquivo de ajustes ocupado ou sem permissão). Ela vale agora, ' +
+  'e o Giz na Tela tenta gravar de novo sozinho a cada segundo.';
 function mostrar(i) {
   $('versao').textContent = 'versão ' + i.versao;
   document.querySelectorAll('[data-info]').forEach(e => { e.textContent = i[e.dataset.info] || e.textContent; });
   document.querySelectorAll('input[name=nivel]').forEach(r => { r.checked = r.value === i.agentes; });
   $('botaoCaneta').value = i.preferencias?.botaoCaneta || 'nada';
+  $('guardarCopia').checked = !!i.guardar_copia;
   $('tempoSome').value = String([2, 3, 5, 10].includes(i.preferencias?.someSegundos) ? i.preferencias.someSegundos : 3);
   $('mcpConfig').textContent = JSON.stringify({ mcpServers: { 'giz-na-tela': { command: i.exe, args: ['--mcp'] } } }, null, 2);
 }
 if (ponte) ponte.info().then(mostrar);
 document.querySelectorAll('input[name=nivel]').forEach(r => r.onchange = async () => {
   try {
-    mostrar(await ponte.agentes(r.value));
-    $('agMsg').textContent = { desligado: 'Agentes desligados.', ler: 'Agentes podem só ler.', agir: 'Agentes podem agir.' }[r.value];
+    const i = await ponte.agentes(r.value);
+    mostrar(i);
+    $('agMsg').textContent = { desligado: 'Agentes desligados.', ler: 'Agentes podem só ler.', agir: 'Agentes podem agir.' }[r.value] +
+      (i.gravou === false ? NAO_GRAVOU : '');
   } catch (e) { $('agMsg').textContent = 'Não deu para mudar: ' + e; }
 });
 $('botaoCaneta').onchange = () => ponte?.comandoNaBarra('caneta.botao', { acao: $('botaoCaneta').value });
+$('guardarCopia').onchange = async () => {
+  if (!ponte) return;
+  try {
+    const i = await ponte.guardarCopia($('guardarCopia').checked);
+    mostrar(i);
+    $('copiaMsg').textContent = i.gravou === false ? NAO_GRAVOU : '';
+  } catch (e) {
+    // R6-01: recusada (o programa está fechando): a caixa volta ao que vale e o aviso diz que nada mudou
+    $('guardarCopia').checked = !$('guardarCopia').checked;
+    $('copiaMsg').textContent = 'Não deu para mudar: ' + (e.message || e);
+  }
+};
+// R2-05 da 2ª auditoria: o nível pode mudar por fora (o botão IA da barra); a ajuda relê ao ganhar o foco
+window.addEventListener('focus', () => { ponte?.info().then(mostrar).catch(() => {}); });
 $('tempoSome').onchange = () => ponte?.comandoNaBarra('tinta.tempo', { segundos: Number($('tempoSome').value) });
 $('coresDeFabrica').onclick = () => { ponte?.comandoNaBarra('cores.restaurar'); $('coresDeFabrica').textContent = 'Cores e canetas de fábrica de volta'; };
 // versão nova: procurar só quando o professor clica; instalar só depois de ele confirmar (segundo toque)
 let versaoInfo = null, confirmarAte = 0;
 $('procurar').onclick = async () => {
   $('procurar').disabled = true; $('versaoMsg').textContent = 'Consultando o GitHub...';
+  versaoInfo = null; confirmarAte = 0;   // procurar de novo desarma a confirmação da versão de antes
   $('versaoNova').classList.add('oculto');
   try {
     const v = await ponte.procurarVersao();
@@ -301,6 +327,7 @@ $('procurar').onclick = async () => {
   finally { $('procurar').disabled = false; }
 };
 $('instalar').onclick = async () => {
+  if (!versaoInfo) return;
   if (Date.now() > confirmarAte) {
     confirmarAte = Date.now() + 6000;
     $('instalarMsg').textContent = 'Toque de novo para confirmar: o Giz na Tela fecha, instala a versão nova e abre de ' +
@@ -310,7 +337,7 @@ $('instalar').onclick = async () => {
   $('instalar').disabled = true; $('procurar').disabled = true;
   $('instalarMsg').textContent = 'Baixando e conferindo o SHA-256...';
   try {
-    await ponte.instalarVersao();
+    await ponte.instalarVersao(versaoInfo.versao);
     $('instalarMsg').textContent = 'Instalando: o Giz na Tela vai fechar e abrir de novo.';
   } catch (e) {
     $('instalarMsg').textContent = 'Não instalou: ' + e;

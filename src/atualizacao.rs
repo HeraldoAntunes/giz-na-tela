@@ -128,9 +128,19 @@ pub fn procurar() -> Result<Value, String> {
     })
 }
 
+// achado 06 da auditoria da 1.4.2: o professor confirmou a versão que viu; se a publicada mudou entre a procura e o
+// toque em Instalar, nada é baixado
+fn mesma_versao(mostrada: Option<&str>, publicada: &str) -> Result<(), String> {
+    match mostrada {
+        Some(m) if m != publicada => Err(format!("a versão publicada mudou ({m} → {publicada}); procure de novo antes de instalar")),
+        _ => Ok(()),
+    }
+}
+
 // baixa o instalador da versão mais recente e confere o SHA-256 com o publicado; devolve o arquivo conferido
-pub fn baixar_e_conferir(andamento: impl FnMut(u64, u64)) -> Result<(String, PathBuf), String> {
+pub fn baixar_e_conferir(mostrada: Option<&str>, andamento: impl FnMut(u64, u64)) -> Result<(String, PathBuf), String> {
     let v = mais_recente()?;
+    mesma_versao(mostrada, &v.numero)?;
     if numeros(&v.numero) <= numeros(crate::VERSAO) {
         return Err(format!("a versão publicada ({}) não é mais nova que esta", v.numero));
     }
@@ -179,11 +189,11 @@ fn extrair_zip(zip: &std::path::Path, pasta: &std::path::Path) -> Result<(), Str
 }
 
 // pela ajuda, depois da confirmação do professor: o andamento aparece lá
-pub fn instalar(app: &AppHandle) -> Result<(), String> {
+pub fn instalar(app: &AppHandle, versao: &str) -> Result<(), String> {
     modo_instalado()
         .ok_or("esta cópia não veio do instalador (é a portátil ou a de desenvolvimento): baixe a versão nova pela página")?;
     let mut ultimo = u64::MAX;
-    let (_, arq) = baixar_e_conferir(|feito, total| {
+    let (_, arq) = baixar_e_conferir(Some(versao), |feito, total| {
         let pct = if total > 0 { feito * 100 / total } else { 0 };
         if pct != ultimo { ultimo = pct; crate::js(app, "ajuda", &format!("andamento({pct})")); }
     })?;
@@ -195,6 +205,16 @@ pub fn instalar(app: &AppHandle) -> Result<(), String> {
     let a = app.clone();
     std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(800)); a.exit(0); });
     Ok(())
+}
+
+#[cfg(test)]
+mod testes_versao {
+    #[test]
+    fn instala_so_a_versao_mostrada() {
+        assert!(super::mesma_versao(Some("1.4.3"), "1.4.3").is_ok());
+        assert!(super::mesma_versao(Some("1.4.3"), "1.4.4").is_err(), "mudou entre a procura e o Instalar");
+        assert!(super::mesma_versao(None, "1.4.4").is_ok(), "o --baixar-versao dos testes não tem versão mostrada");
+    }
 }
 
 #[cfg(test)]

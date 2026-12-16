@@ -2,6 +2,47 @@
 
 Numeração: só correções muda o terceiro número (1.0.0 → 1.0.1); recurso novo muda o segundo (1.0.x → 1.1.0).
 
+## [1.4.3] - 2026-12-15
+
+Correções das auditorias externas da 1.4.2 e da 1.4.3 (15/12/2026), e tela de abertura nova.
+
+- **Tela de abertura nova:** no clique aparece um cartão com o nome, a versão e uma barra correndo, enquanto a barra do
+  Giz na Tela se prepara (do clique até a barra levava cerca de 3 s). Ela segue o tema claro ou escuro do Windows, não
+  toma o foco do programa que você está usando e some sozinha quando a barra está pronta.
+
+- **Agentes de IA não religam sozinhos:** se os ajustes estragarem e o programa recuperar a cópia de segurança, os
+  agentes voltam desligados, mesmo que a cópia fosse de antes de você desligar. Se o arquivo de ajustes estiver
+  ocupado, desligar vale na hora e o programa tenta gravar de novo sozinho; na dúvida, abre com os agentes desligados.
+- **Aviso "IA" na barra:** com os agentes ligados, a barra mostra **IA** ao lado do **?**; um toque desliga na hora e
+  apaga a senha.
+- **A lupa não leva a imagem de uma tela para a outra:** ao trocar de tela, o círculo some e, se a lupa continua na
+  mão, retrata a tela nova.
+- **Saída garantida pelo teclado:** se a barra não responder ao Ctrl+Alt+F em 1,5 s, o programa solta o mouse e o
+  teclado sozinho; se o Windows recusar, a barra avisa em vez de dizer Mouse livre. Se outro programa já usa o
+  Ctrl+Alt+F, isso fica anotado no registro.
+- **Cópia das capturas enviadas ao Giz Livre:** nova opção "Guardar cópia das capturas enviadas" na ajuda, desligada
+  de fábrica. Desligada, o envio certo não deixa cópia em Documentos; se o envio falhar, a imagem fica guardada e o
+  aviso diz onde.
+- **Traço feito durante o envio ao Giz Livre fica na tela:** só sai a tinta que foi para o quadro.
+- **Esc não apaga o texto em edição:** o texto (ou a medida) fica, e sai com o Ctrl+Z.
+- **Atualização pela ajuda instala a versão mostrada:** se a versão publicada mudar entre a procura e o toque em
+  Instalar, nada é baixado; procurar de novo pede nova confirmação.
+- **Resolução nova na mesma tela:** a tinta e a barra voltam a cobrir a tela inteira quando a resolução, a escala ou o
+  lugar da tela mudam.
+- **Barra mais acessível:** os nomes lidos pelo leitor de tela acompanham o modo e o X armado; "Escrevendo" com mais
+  contraste; Ajuda e Recolher maiores.
+- **Desligar vale mesmo se a gravação falhar:** se o arquivo de ajustes estiver preso, a escolha de desligar os agentes
+  ou a cópia das capturas vale na abertura seguinte, e a ajuda avisa que não conseguiu gravar.
+- **Fechar com dúvida pede confirmação:** se a tinta não responder a tempo, o X pede o segundo toque; o X do Windows e o
+  Alt+F4 também confirmam no segundo pedido.
+- **Ctrl+Alt+F de socorro não é desfeito depois:** quando o programa solta o mouse sozinho, o atalho atrasado não volta
+  a prendê-lo; se outro programa usa o Ctrl+Alt+F, a barra avisa.
+- **Aviso dos agentes também com a barra recolhida:** anel amarelo no botão do giz.
+- **Lupa:** pedir a mesma tela de novo refaz o retrato; se não der, o ponteiro volta a aparecer.
+- **Desinstalar:** oferece apagar também os ajustes e a senha dos agentes (Não por padrão; as imagens ficam).
+- **Textos:** o registro no INPI diz que foi feito sobre a 1.4.1; privacidade com as exceções (WebView2, agentes);
+  conferir a origem antes de passar pelo aviso do Windows; créditos de terceiros completos; origem da bandeira.
+
 ## [1.4.2] - 2026-11-19
 
 - **O Espaço não abre nem fecha o Giz:** com um vídeo por baixo, apertar o Espaço para pausar escolhia a mão (Mover)
